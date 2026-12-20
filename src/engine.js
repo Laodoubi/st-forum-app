@@ -1,5 +1,5 @@
 import { DEFAULT_APP_NAME, DEFAULT_SETTINGS } from './constants.js';
-import { extractForumPosts, extractJsonBlocks, hashStr, makeId, postSig } from './parser.js';
+import { extractForumPosts, extractJsonBlocks, hashStr, makeId, postSig, tryParseJson } from './parser.js';
 import { callForumApi, fetchModelList, isApiConfigured } from './api.js';
 
 const NICK_POOL = [
@@ -7,20 +7,43 @@ const NICK_POOL = [
     '西窗小雨', '闲云野鹤', '小巷故事', '无名阿姨', '家有少年', '娘心似水',
 ];
 
+function pick(obj, keys) {
+    if (!obj || typeof obj !== 'object') return '';
+    for (const k of keys) {
+        const v = obj[k];
+        if (v != null && String(v).trim()) return v;
+    }
+    return '';
+}
+
+function normalizeComment(x) {
+    if (typeof x === 'string') return { author: '网友', content: x, replies: [] };
+    if (!x || typeof x !== 'object') return { author: '网友', content: '', replies: [] };
+    const author = String(pick(x, ['author', 'name', 'nickname', 'user', 'from']) || '网友');
+    const content = String(pick(x, ['content', 'text', 'comment', 'message', 'body', 'reply']) || '');
+    const repsRaw = Array.isArray(x.replies) ? x.replies : Array.isArray(x.reply) ? x.reply : [];
+    const replies = repsRaw.map(r => {
+        if (typeof r === 'string') return { author: '网友', content: r };
+        return {
+            author: String(pick(r, ['author', 'name', 'nickname', 'user', 'from']) || '网友'),
+            content: String(pick(r, ['content', 'text', 'comment', 'message', 'body']) || ''),
+        };
+    }).filter(r => r.content);
+    return { author, content, replies };
+}
+
 function normalizePost(data) {
     const c = data && typeof data === 'object' ? data : {};
+    const mediaRaw = Array.isArray(c.media) ? c.media : Array.isArray(c.images) ? c.images : [];
+    const commentsRaw = Array.isArray(c.comments) ? c.comments : Array.isArray(c.replies) ? c.replies : [];
     return {
         id: makeId(),
-        author: String(c.author || '匿名'),
-        handle: String(c.handle || '@anon'),
-        title: String(c.title || ''),
-        body: String(c.body || ''),
-        media: Array.isArray(c.media) ? c.media.map(String) : [],
-        comments: Array.isArray(c.comments) ? c.comments.map(x => ({
-            author: String(x?.author || '网友'),
-            content: String(x?.content || ''),
-            replies: Array.isArray(x?.replies) ? x.replies.map(r => ({ author: String(r?.author || '网友'), content: String(r?.content || '') })) : [],
-        })) : [],
+        author: String(pick(c, ['author', 'name', 'nickname', 'user']) || '匿名'),
+        handle: String(pick(c, ['handle', 'id', 'userid', 'userId']) || '@anon'),
+        title: String(pick(c, ['title', 'subject', 'topic', 'headline']) || ''),
+        body: String(pick(c, ['body', 'content', 'text', 'message']) || ''),
+        media: mediaRaw.map(String),
+        comments: commentsRaw.map(normalizeComment).filter(x => x.content),
         likes: c.likes,
         forwards: c.forwards,
         time: Date.now(),
@@ -112,13 +135,14 @@ function buildInlineRuleText(appName) {
 function buildScanSystemPrompt() {
     return [
         '你是匿名论坛的策划。阅读下面这位角色的卡面资料，提炼用于匿名论坛的设定。',
-        '只输出一个 JSON 对象（放在代码块里也行），不要输出其他文字。JSON 结构：',
+        '只输出一个合法 JSON 对象（可放在 ```json 代码块里），不要输出其他解释性文字。字段名必须与下面完全一致：',
         '{"forumName":"论坛名称","mainPenName":"主角色在论坛的匿名网名","mainHandle":"@主角色ID","summary":"人物关系与当前局势简述","people":[{"alias":"匿名化称呼","identity":"身份","relation":"与核心角色的关系"}]}',
         '要求：',
         '- forumName：2-6 个字，像一个匿名论坛的名字，氛围贴合卡面，不得包含角色真名、称号、地名、官职；',
         '- mainPenName：3-8 字，匿名但有个性的网名，同样不得含真名/称号；mainHandle 以 @ 开头；',
-        '- summary：100-250 字，概括卡里最主要的人物关系（例如：谁是母亲/儿子/丈夫/姐妹/丫鬟/仇敌），以及当前局势，供之后写论坛帖时参考（内部参考）；',
-        '- people：列出 3-8 个关键人物，alias 用匿名化称呼（如“长子”“小丫鬟”“对家夫人”），identity 写身份，relation 写关系；',
+        '- summary：至少 80 字，概括卡里最主要的人物关系（例如：谁是母亲/儿子/丈夫/姐妹/丫鬟/仇敌），以及当前局势，供之后写论坛帖时参考（内部参考）；',
+        '- people：必须列出至少 3 个关键人物（最多 8 个），每项都必须有 alias、identity、relation 三个字段；alias 用匿名化称呼（如“长子”“小丫鬟”“对家夫人”），identity 写身份，relation 写关系；',
+        '- 必须输出合法 JSON（双引号、无注释、无尾逗号）。',
     ].join('\n');
 }
 
@@ -127,8 +151,9 @@ function buildSeedSystemPrompt(forumName, profile, mainPenName) {
         `你是匿名论坛「${forumName}」的内容生成器。请根据人物档案，生成 5 条“论坛以往的帖子”（时间设定在最近剧情发生之前），供以后与剧情新帖做对比。`,
         profileBlock(profile),
         `要求：`,
-        `- 5 条帖子中：2-3 条由主要女性角色（网名固定为「${mainPenName}」）发布，围绕她的日常、身份处境、与身边人的关系；2 条由其他匿名网友发布（可以像知情人、同好或纯路人），风格各异；`,
-        `- 每条包含 author（网名）、handle（@ID）、title、body（2-4段，段间用\\n）、media（可为空数组）、comments（3-5 条，各有不同网名与语气）；`,
+        `- 5 条帖子中：至少 2 条由主要角色发布，author 字段必须原样写「${mainPenName}」；其余 2-3 条由其他匿名网友发布（可以像知情人、同好或纯路人），风格各异；`,
+        `- 每条帖子必须包含：author（网名）、handle（@ID）、title（标题）、body（正文，2-4段，段间用\\n）、media（数组，可为空）、comments（数组，3-5 条）；`,
+        `- 每条评论必须是对象：{"author":"评论者网名","content":"评论内容","replies":[{"author":"回复者网名","content":"回复内容"}]}，content 不能为空；`,
         `- 所有网名要有辨识度，不同人不同网名，不得重名；`,
         `- 严禁出现任何真实姓名、称号、官职、门派、具体地名；用“我/孩子/那孩子/家里那位”等模糊称呼；`,
         `- 评论中不要出现“苦主”“同好”“路人”等身份标签字样；`,
@@ -136,14 +161,31 @@ function buildSeedSystemPrompt(forumName, profile, mainPenName) {
     ].join('\n');
 }
 
-function extractSeedPosts(reply) {
-    const blocks = extractJsonBlocks(reply || '');
-    for (const b of blocks) {
-        if (b && Array.isArray(b.posts)) return b.posts;
-        if (Array.isArray(b) && b.length && b[0] && (b[0].title || b[0].body)) return b;
-        if (b && (b.title || b.body)) return [b];
+function collectSeedPosts(node, out) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+        for (const it of node) collectSeedPosts(it, out);
+        return;
     }
-    return [];
+    if (node.title || node.body || node.content || node.subject) { out.push(node); return; }
+    for (const k of ['posts', 'post', 'data', 'items', 'list', 'entries', '帖子']) {
+        if (node[k]) { collectSeedPosts(node[k], out); return; }
+    }
+    const vals = Object.values(node);
+    if (vals.some(v => v && typeof v === 'object' && (v.title || v.body || v.content))) {
+        vals.forEach(v => collectSeedPosts(v, out));
+    }
+}
+
+function extractSeedPosts(reply) {
+    const out = [];
+    const blocks = extractJsonBlocks(reply || '');
+    for (const b of blocks) collectSeedPosts(b, out);
+    if (!out.length) {
+        const whole = tryParseJson(String(reply || '').trim());
+        if (whole) collectSeedPosts(whole, out);
+    }
+    return out;
 }
 
 export function createForumEngine(host) {
@@ -363,20 +405,34 @@ export function createForumEngine(host) {
                 { role: 'system', content: buildScanSystemPrompt() },
                 { role: 'user', content: `【角色卡资料】\n${cardText || '（无详细描述）'}\n\n请输出 JSON。` },
             ], { maxTokens: 1200, timeoutMs });
-            const scanObj = extractJsonBlocks(scanReply || '').find(o => o && !Array.isArray(o) && (o.forumName || o.summary || o.mainPenName)) || {};
+            const blocks = extractJsonBlocks(scanReply || '');
+            const scanObj = blocks.find(o => o && !Array.isArray(o) && (o.forumName || o.forum_name || o.summary || o.mainPenName || o.main_pen_name || o.people)) || null;
+            if (!scanObj) return { ok: false, reason: 'scan-parse' };
 
-            let forumName = String(scanObj.forumName || '').trim();
-            let mainPenName = String(scanObj.mainPenName || '').trim();
-            let mainHandle = String(scanObj.mainHandle || '').trim();
-            const summary = String(scanObj.summary || '').trim().slice(0, 600);
-            let people = Array.isArray(scanObj.people) ? scanObj.people.filter(x => x && typeof x === 'object').slice(0, 8) : [];
+            const forumNameRaw = String(pick(scanObj, ['forumName', 'forum_name', 'forum', 'name']) || '').trim();
+            const penRaw = String(pick(scanObj, ['mainPenName', 'main_pen_name', 'penName', 'pen_name', 'mainNickname', 'nickname']) || '').trim();
+            const handleRaw = String(pick(scanObj, ['mainHandle', 'main_handle', 'handle']) || '').trim();
+            const summary = String(pick(scanObj, ['summary', 'description', 'relations', 'relationship', 'situation']) || '').trim().slice(0, 600);
+            const peopleRaw = Array.isArray(scanObj.people) ? scanObj.people
+                : Array.isArray(scanObj.characters) ? scanObj.characters
+                : Array.isArray(scanObj.members) ? scanObj.members : [];
+            let people = peopleRaw.filter(x => x && typeof x === 'object').map(x => ({
+                alias: String(pick(x, ['alias', 'name', '称呼']) || '').trim(),
+                identity: String(pick(x, ['identity', 'role', '身份']) || '').trim(),
+                relation: String(pick(x, ['relation', 'relationship', '关系', 'desc', 'description']) || '').trim(),
+            })).filter(x => x.alias || x.identity || x.relation).slice(0, 8);
 
+            if (!summary && !people.length && !forumNameRaw) return { ok: false, reason: 'scan-parse' };
+
+            let forumName = forumNameRaw;
             if (!forumName || forumName.length > 16 || leaksName(forumName, info.name) || leaksName(forumName, userName)) {
                 forumName = settings.appName || DEFAULT_APP_NAME;
             }
+            let mainPenName = penRaw;
             if (!mainPenName || mainPenName.length > 16 || leaksName(mainPenName, info.name) || leaksName(mainPenName, userName)) {
                 mainPenName = (state.identity && state.identity.nickname) || fallbackIdentity(cardKey).nickname;
             }
+            let mainHandle = handleRaw;
             if (!mainHandle) mainHandle = '@anon' + String(hashStr(mainPenName) % 100000).padStart(5, '0');
 
             const profile = { forumName, summary, people, initialized: true };
@@ -384,11 +440,13 @@ export function createForumEngine(host) {
                 state.identity = { nickname: mainPenName, handle: mainHandle };
             }
 
+            const hadProfile = Boolean(state.profile && ((Array.isArray(state.profile.people) && state.profile.people.length) || state.profile.summary));
             let seedPosts = [];
-            if (!force) {
+            const shouldSeed = !force || !state.posts.length || !hadProfile;
+            if (shouldSeed) {
                 const seedReply = await callForumApi(host, api, [
                     { role: 'system', content: buildSeedSystemPrompt(forumName, profile, state.identity.nickname) },
-                    { role: 'user', content: '请生成 5 条以往帖子，只输出 ```forum 代码块 JSON。' },
+                    { role: 'user', content: '请生成 5 条以往帖子（其中至少 2 条由主要角色发布），只输出 ```forum 代码块 JSON。' },
                 ], { maxTokens: Math.max(2048, maxTokens), timeoutMs });
                 seedPosts = extractSeedPosts(seedReply || '');
             }
@@ -396,9 +454,11 @@ export function createForumEngine(host) {
             state.profile = profile;
             let added = 0;
             const ident = state.identity;
+            const norm = (s) => String(s || '').trim().toLowerCase();
             for (const p of seedPosts) {
                 if (!p || typeof p !== 'object') continue;
-                const isMain = Boolean(p.author && (p.author === mainPenName || p.author === ident.nickname));
+                const pa = norm(pick(p, ['author', 'name', 'nickname', 'user']));
+                const isMain = Boolean(pa && (pa === norm(mainPenName) || pa === norm(ident.nickname)));
                 if (isMain) { p.author = ident.nickname; p.handle = ident.handle; }
                 sanitizeStrings(p, info.name, userName);
                 if (addPost(p)) added++;

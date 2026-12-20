@@ -81,12 +81,27 @@
 .nf-header {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 2px;
+  padding: 9px 8px;
   background: #171824;
   border-bottom: 1px solid #23242f;
   flex: 0 0 auto;
 }
+.nf-text-btn {
+  background: none;
+  border: none;
+  color: #cfcfe0;
+  font-size: 13px;
+  line-height: 1.2;
+  padding: 6px 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  margin: 0;
+  width: auto;
+  height: auto;
+  flex: 0 0 auto;
+}
+.nf-text-btn:hover { color: #fff; }
 .nf-title {
   flex: 1;
   font-size: 17px;
@@ -140,10 +155,11 @@
   font-weight: 600;
 }
 #nf-scan-btn {
-  flex: 0 0 56px;
+  flex: 0 0 auto;
   background: #262734;
   color: #cfcfe0;
-  font-size: 18px;
+  font-size: 14px;
+  padding: 12px 12px;
 }
 #nf-close2 {
   flex: 0 0 auto;

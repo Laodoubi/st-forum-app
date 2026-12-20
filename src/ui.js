@@ -101,7 +101,7 @@ export function mountUi(host, engine) {
             <button type="button" class="nf-btn" data-action="scan">重新扫描当前聊天里的帖子</button>
             <button type="button" class="nf-btn nf-btn-danger" data-action="clear">清空本卡论坛数据</button>
           </div>
-          <div class="nf-set-tip">一张角色卡一个论坛；首次聊天会自动扫描角色卡（人物关系、论坛名、以往帖子）；接口设置在顶栏 🔌，人物档案在 🧭。</div>
+          <div class="nf-set-tip">一张角色卡一个论坛；首次聊天会自动扫描角色卡（人物关系、论坛名、以往帖子）；接口设置在顶栏「接口」，人物档案在顶栏「档案」。</div>
         </div>`;
     }
 
@@ -254,18 +254,18 @@ export function mountUi(host, engine) {
               <button id="nf-close-x" type="button" title="关闭">✕</button>
               <div class="nf-app">
                 <header class="nf-header">
-                  <button id="nf-back" class="nf-icon nf-hidden" title="返回">‹</button>
+                  <button id="nf-back" class="nf-text-btn nf-hidden">返回</button>
                   <div class="nf-title" id="nf-title">${escapeHtml(DEFAULT_APP_NAME)}</div>
-                  <button id="nf-profile-btn" class="nf-icon" title="角色档案">🧭</button>
-                  <button id="nf-api-btn" class="nf-icon" title="接口">🔌</button>
-                  <button id="nf-account-btn" class="nf-icon" title="我的账号">👤</button>
-                  <button id="nf-settings-btn" class="nf-icon" title="设置">⚙</button>
-                  <button id="nf-close" class="nf-icon" title="关闭">×</button>
+                  <button id="nf-profile-btn" class="nf-text-btn">档案</button>
+                  <button id="nf-api-btn" class="nf-text-btn">接口</button>
+                  <button id="nf-account-btn" class="nf-text-btn">账号</button>
+                  <button id="nf-settings-btn" class="nf-text-btn">设置</button>
+                  <button id="nf-close" class="nf-text-btn">关闭</button>
                 </header>
                 <main id="nf-body"></main>
                 <footer id="nf-footer">
                   <button id="nf-post-btn" type="button">＋ 让 NPC 发帖</button>
-                  <button id="nf-scan-btn" type="button" title="重新扫描当前聊天里的帖子">🔍</button>
+                  <button id="nf-scan-btn" type="button">扫描</button>
                   <button id="nf-close2" type="button">关闭</button>
                 </footer>
               </div>
@@ -333,6 +333,7 @@ export function mountUi(host, engine) {
                         else if (res && res.ok && res.skipped) host.toast.info('这张卡已经扫描过了');
                         else if (res && res.ok) host.toast.info('扫描完成，但没生成出新帖子');
                         else if (res && res.reason === 'busy') host.toast.warn('正在生成中，稍等再试');
+                        else if (res && res.reason === 'scan-parse') host.toast.warn('扫描结果解析失败（模型没按要求返回人物关系 JSON），请重试');
                         else if (res && res.reason === 'no-api') host.toast.warn('未配置论坛专用 API');
                         else if (res && res.reason === 'no-character') host.toast.warn('请先选择一个角色卡并打开聊天');
                         else host.toast.warn('扫描失败：' + ((res && (res.error || res.reason)) || ''));
