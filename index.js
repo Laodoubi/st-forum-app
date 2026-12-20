@@ -1,6 +1,20 @@
 // NPC 论坛 · Forum App —— 纯原生 DOM 版本（不依赖 jQuery / toastr）
 const PREFIX = 'st_forum_';
 
+function dbg(msg) {
+    try {
+        if (!document.body) { setTimeout(() => dbg(msg), 200); return; }
+        let el = document.getElementById('st-forum-debug');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'st-forum-debug';
+            el.style.cssText = 'position:fixed;left:8px;top:70px;z-index:2147483647;background:#0a7a3a;color:#fff;padding:6px 10px;font:12px/1.4 monospace;border-radius:6px;max-width:80vw;white-space:pre-wrap;';
+            document.body.appendChild(el);
+        }
+        el.textContent = '[ForumApp] ' + msg;
+    } catch (e) {}
+}
+
 function getCtx() {
     try { return globalThis.SillyTavern?.getContext?.() || null; } catch (e) { return null; }
 }
@@ -199,8 +213,10 @@ function buildFloatBtn() {
     btn.id = 'st-forum-fab';
     btn.title = '论坛';
     btn.textContent = '🧵';
+    btn.style.cssText = 'position:fixed;right:16px;bottom:120px;z-index:2147483647;width:52px;height:52px;border-radius:50%;border:none;background:linear-gradient(135deg,#ff5f8f,#7b3ff2);color:#fff;font-size:24px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35);';
     btn.addEventListener('click', () => { ensureUI(); showFeed(); els.root.classList.add('open'); });
     document.body.appendChild(btn);
+    dbg('按钮已创建 ' + (document.getElementById('st-forum-fab') ? 'ok' : 'missing'));
 }
 
 async function requestPost() {
@@ -296,11 +312,13 @@ let started = false;
 function init() {
     if (started) return;
     const ctx = getCtx();
+    dbg('init ctx=' + !!ctx + ' eventSource=' + !!(ctx && ctx.eventSource));
     if (!ctx || !ctx.eventSource) { setTimeout(init, 400); return; }
     started = true;
     try {
         buildFloatBtn();
     } catch (e) {
+        dbg('buildFloatBtn 失败: ' + (e && e.message || e));
         console.error('[ForumApp] build button failed', e);
         return;
     }
@@ -309,8 +327,10 @@ function init() {
     const evRend = types.CHARACTER_MESSAGE_RENDERED || 'character_message_rendered';
     ctx.eventSource.on(evRecv, onMessageReceived);
     ctx.eventSource.on(evRend, onCharacterRendered);
+    dbg('ready 按钮=' + (document.getElementById('st-forum-fab') ? '在' : '不在'));
     console.log('[ForumApp] ready');
 }
 
+dbg('script loaded');
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
 else init();
