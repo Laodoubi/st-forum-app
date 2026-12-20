@@ -48,7 +48,7 @@ async function boot() {
         const host = createHostAdapter();
         const engine = createForumEngine(host);
         engine.loadSettings();
-        engine.loadChatState();
+        engine.loadCardState();
 
         const ui = mountUi(host, engine);
         engine.scanChat();
@@ -64,6 +64,7 @@ async function boot() {
 
         const ev = host.events.types();
         let autoTimer = null;
+        let apiWarned = false;
 
         const runAutoAfterReply = () => {
             const sid = host.chat.currentChatId();
@@ -72,14 +73,20 @@ async function boot() {
                 autoTimer = null;
                 const latest = host.chat.getLatestAssistantMessage();
                 if (!latest) return;
+                const eventText = host.chat.getLatestEventText();
+                if (!eventText) return;
                 const key = `${sid}|${latest.message_id}|${latest.swipe_id}|${hashStr(latest.message)}`;
                 try {
-                    const res = await engine.handleAssistantMessage(latest, key);
+                    const res = await engine.handleAssistantMessage(latest, key, eventText);
                     if (res && res.ok) {
                         if (res.added && res.added.length) {
                             host.toast.info(`📱 NPC 已发布 ${res.added.length} 条论坛帖子`);
+                            apiWarned = false;
                         } else if (res.source === 'inline') {
                             host.toast.info('📱 已收录剧情中的论坛帖子');
+                        } else if (res.reason === 'no-api' && !apiWarned) {
+                            apiWarned = true;
+                            host.toast.warn('论坛专用 API 未配置：点论坛右上角 ⚙ 填写接口地址与模型');
                         }
                     } else if (res && res.reason === 'parse') {
                         host.toast.warn('自动发帖失败：模型输出无法解析为 forum JSON');
@@ -94,21 +101,21 @@ async function boot() {
 
         host.events.on(ev.MESSAGE_RECEIVED, () => runAutoAfterReply());
 
-        host.events.on(ev.CHAT_CHANGED, () => {
-            if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
-            engine.loadChatState();
+        const reload = () => {
+            engine.loadCardState();
             engine.scanChat();
             engine.applyPromptInjection();
             ui.ensureMounted();
             ui.render();
+        };
+
+        host.events.on(ev.CHAT_CHANGED, () => {
+            if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+            apiWarned = false;
+            reload();
         });
-        host.events.on(ev.APP_READY, () => {
-            engine.loadChatState();
-            engine.scanChat();
-            ui.ensureMounted();
-            ui.render();
-        });
-        host.events.on(ev.MESSAGE_DELETED, () => { engine.loadChatState(); ui.render(); });
+        host.events.on(ev.APP_READY, reload);
+        host.events.on(ev.MESSAGE_DELETED, () => { engine.loadCardState(); ui.render(); });
         host.events.on(ev.MESSAGE_EDITED, () => { engine.scanChat(); ui.render(); });
 
         console.info(`[NPCForum] 已启动 v${VERSION}`);

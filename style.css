@@ -29,19 +29,44 @@
 #nf-orb:active { transform: scale(0.95); }
 #nf-overlay {
   position: fixed;
-  inset: 0;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
   z-index: 30002;
   display: flex;
   align-items: center;
   justify-content: center;
   background: rgba(6, 6, 12, 0.72);
   pointer-events: auto;
+  overflow: hidden;
+}
+#nf-close-x {
+  position: fixed;
+  right: 10px;
+  top: 10px;
+  z-index: 30010;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid #2a2c3a;
+  background: #1b1d29;
+  color: #e8e8f0;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
 }
 .nf-hidden { display: none !important; }
 .nf-app {
   width: 100%;
   max-width: 560px;
   height: 100%;
+  height: 100dvh;
   background: #11121a;
   color: #e8e8f0;
   display: flex;
@@ -119,6 +144,13 @@
   background: #262734;
   color: #cfcfe0;
   font-size: 18px;
+}
+#nf-close2 {
+  flex: 0 0 auto;
+  background: #262734;
+  color: #cfcfe0;
+  font-size: 14px;
+  padding: 12px 12px;
 }
 #nf-footer button:disabled { opacity: 0.6; }
 
@@ -224,15 +256,23 @@
   cursor: pointer;
 }
 .nf-set-row input[type="number"],
-.nf-set-row input[type="text"] {
-  width: 140px;
-  flex: 0 0 140px;
+.nf-set-row input[type="text"],
+.nf-set-row input[type="password"],
+.nf-set-row select {
+  width: 150px;
+  flex: 0 0 150px;
   background: #14151d;
   border: 1px solid #2f3142;
   border-radius: 8px;
   color: #e8e8f0;
   padding: 6px 8px;
   font-size: 14px;
+}
+.nf-set-section {
+  margin: 14px 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #a58bff;
 }
 .nf-set-row input[type="checkbox"] { flex: 0 0 auto; }
 .nf-set-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }

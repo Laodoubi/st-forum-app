@@ -1,4 +1,4 @@
-import { SETTINGS_SLOT, PROMPT_INJECT_ID } from './constants.js';
+import { FORUMS_SLOT, PROMPT_INJECT_ID, SETTINGS_SLOT } from './constants.js';
 
 export function createHostAdapter() {
     const getST = () => {
@@ -22,8 +22,39 @@ export function createHostAdapter() {
             return '';
         },
         isGroupChat() {
+            return Boolean(getST()?.groupId);
+        },
+        currentCardKey() {
             const st = getST();
-            return Boolean(st?.groupId);
+            if (!st) return 'default';
+            try {
+                if (st.groupId) return 'group:' + st.groupId;
+                if (st.characterId != null && Array.isArray(st.characters)) {
+                    const ch = st.characters[st.characterId];
+                    return 'card:' + (ch?.avatar || ch?.name || st.name2 || String(st.characterId));
+                }
+            } catch (e) {}
+            return 'default';
+        },
+        getCharacterInfo() {
+            const st = getST();
+            if (!st) return { name: '', description: '' };
+            try {
+                if (st.groupId) {
+                    const latest = chat.getLatestAssistantMessage();
+                    return { name: String(latest?.name || st.name2 || '').trim(), description: '' };
+                }
+                if (st.characterId == null || !Array.isArray(st.characters)) return { name: '', description: '' };
+                const ch = st.characters[st.characterId];
+                const data = ch?.data && typeof ch.data === 'object' ? ch.data : ch;
+                return {
+                    name: String(ch?.name || data?.name || st.name2 || '').trim(),
+                    description: String(data?.description || '').trim(),
+                };
+            } catch (e) { return { name: '', description: '' }; }
+        },
+        getCharacterName() {
+            return chat.getCharacterInfo().name;
         },
         getRawChat() {
             const st = getST();
@@ -49,18 +80,31 @@ export function createHostAdapter() {
             }
             return null;
         },
-        getCharacterName() {
-            const st = getST();
-            if (!st) return '';
-            try {
-                if (st.groupId) {
-                    const latest = chat.getLatestAssistantMessage();
-                    return String(latest?.name || st.name2 || '').trim();
-                }
-                if (st.characterId == null) return '';
-                const ch = st.characters ? st.characters[st.characterId] : null;
-                return String(ch?.name || st.name2 || '').trim();
-            } catch (e) { return ''; }
+        getLatestExchange() {
+            const list = chat.getRawChat();
+            let aiIdx = -1;
+            for (let i = list.length - 1; i >= 0; i--) {
+                const m = list[i];
+                if (m && !m.is_user && String(m.mes ?? '').trim()) { aiIdx = i; break; }
+            }
+            if (aiIdx < 0) return null;
+            let userIdx = -1;
+            for (let i = aiIdx - 1; i >= 0; i--) {
+                const m = list[i];
+                if (m && m.is_user && String(m.mes ?? '').trim()) { userIdx = i; break; }
+            }
+            return {
+                assistant: { index: aiIdx, name: String(list[aiIdx].name || ''), message: String(list[aiIdx].mes ?? '') },
+                user: userIdx >= 0
+                    ? { index: userIdx, name: String(list[userIdx].name || ''), message: String(list[userIdx].mes ?? '') }
+                    : null,
+            };
+        },
+        getLatestEventText() {
+            const ex = chat.getLatestExchange();
+            if (!ex || !ex.assistant) return '';
+            const u = ex.user ? `【用户】${String(ex.user.message).slice(-1500)}\n` : '';
+            return `${u}【${ex.assistant.name || '角色'}】${String(ex.assistant.message).slice(-2000)}`;
         },
     };
 
@@ -81,29 +125,41 @@ export function createHostAdapter() {
             } catch (e) {}
             try { localStorage.setItem('npc_forum_settings', JSON.stringify(obj)); } catch (e) {}
         },
-        readChatMeta(key) {
+        readForumsRaw() {
             const st = getST();
-            try { if (st?.chatMetadata && st.chatMetadata[key] !== undefined) return st.chatMetadata[key]; } catch (e) {}
-            const cid = chat.currentChatId();
-            if (cid) {
-                try { const raw = localStorage.getItem(`npc_forum_${key}_${cid}`); if (raw) return JSON.parse(raw); } catch (e) {}
-            }
+            try { if (st?.extensionSettings?.[FORUMS_SLOT]) return st.extensionSettings[FORUMS_SLOT]; } catch (e) {}
+            try { const raw = localStorage.getItem('npc_forum_forums'); if (raw) return JSON.parse(raw); } catch (e) {}
             return null;
         },
-        writeChatMeta(key, value) {
+        writeForumsRaw(obj) {
             const st = getST();
             try {
-                if (st?.chatMetadata) {
-                    st.chatMetadata[key] = value;
-                    try { st.saveMetadata?.(); } catch (e) {}
-                    return true;
+                if (st?.extensionSettings) {
+                    st.extensionSettings[FORUMS_SLOT] = obj;
+                    st.saveSettingsDebounced?.();
                 }
             } catch (e) {}
-            const cid = chat.currentChatId();
-            if (cid) {
-                try { localStorage.setItem(`npc_forum_${key}_${cid}`, JSON.stringify(value)); return true; } catch (e) {}
-            }
-            return false;
+            try { localStorage.setItem('npc_forum_forums', JSON.stringify(obj)); } catch (e) {}
+        },
+        readNpcLifeApi() {
+            const st = getST();
+            try {
+                const s = st?.extensionSettings?.['npc_life_v4'];
+                if (!s) return null;
+                let api = s.api;
+                if (s.activeApiProfileId && Array.isArray(s.apiProfiles)) {
+                    const p = s.apiProfiles.find(x => x.id === s.activeApiProfileId);
+                    if (p) api = p;
+                }
+                if (!api || typeof api !== 'object') return null;
+                return {
+                    apiurl: String(api.apiurl || ''),
+                    key: String(api.key || ''),
+                    model: String(api.model || ''),
+                    direct: api.direct !== false,
+                    temperature: Number(api.temperature),
+                };
+            } catch (e) { return null; }
         },
     };
 

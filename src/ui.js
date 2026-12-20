@@ -76,17 +76,34 @@ export function mountUi(host, engine) {
 
     function renderSettings() {
         const s = engine.getSettings();
+        const api = s.api || {};
         bodyEl.innerHTML = `<div class="nf-settings">
           <label class="nf-set-row"><span>启用论坛</span><input type="checkbox" data-set="enabled" ${s.enabled ? 'checked' : ''}></label>
-          <label class="nf-set-row"><span>自动发帖（每条角色回复后后台生成帖子）</span><input type="checkbox" data-set="autoPost" ${s.autoPost ? 'checked' : ''}></label>
+          <label class="nf-set-row"><span>自动发帖（NPC 与用户发生事件后，用专用 API 后台生成帖子）</span><input type="checkbox" data-set="autoPost" ${s.autoPost ? 'checked' : ''}></label>
           <label class="nf-set-row"><span>自动发帖间隔（每 N 条角色回复发一帖）</span><input type="number" min="1" max="10" data-set="autoPostInterval" value="${Number(s.autoPostInterval) || 1}"></label>
-          <label class="nf-set-row"><span>允许在剧情回复中发帖（向提示词注入规则）</span><input type="checkbox" data-set="injectRules" ${s.injectRules ? 'checked' : ''}></label>
+          <label class="nf-set-row"><span>允许在剧情回复中发帖（向正文提示词注入规则）</span><input type="checkbox" data-set="injectRules" ${s.injectRules ? 'checked' : ''}></label>
           <label class="nf-set-row"><span>论坛名称</span><input type="text" data-set="appName" value="${escapeHtml(s.appName || DEFAULT_APP_NAME)}"></label>
+
+          <div class="nf-set-section">论坛专用 API（独立于前台聊天模型）</div>
+          <label class="nf-set-row"><span>接口模式</span>
+            <select data-api="mode">
+              <option value="relay" ${api.mode !== 'direct' ? 'selected' : ''}>酒馆转发（推荐，免 CORS）</option>
+              <option value="direct" ${api.mode === 'direct' ? 'selected' : ''}>浏览器直连</option>
+            </select>
+          </label>
+          <label class="nf-set-row"><span>接口地址</span><input type="text" data-api="apiurl" value="${escapeHtml(api.apiurl || '')}" placeholder="https://api.deepseek.com/v1"></label>
+          <label class="nf-set-row"><span>API Key</span><input type="password" data-api="key" value="${escapeHtml(api.key || '')}" placeholder="sk-..."></label>
+          <label class="nf-set-row"><span>模型名</span><input type="text" data-api="model" value="${escapeHtml(api.model || '')}" placeholder="deepseek-chat"></label>
+          <div class="nf-set-actions">
+            <button type="button" class="nf-btn" data-action="test-api">测试连接</button>
+            <button type="button" class="nf-btn" data-action="import-npclife">从 NPC Life 导入接口配置</button>
+          </div>
+
           <div class="nf-set-actions">
             <button type="button" class="nf-btn" data-action="scan">重新扫描当前聊天里的帖子</button>
-            <button type="button" class="nf-btn nf-btn-danger" data-action="clear">清空本聊天论坛数据</button>
+            <button type="button" class="nf-btn nf-btn-danger" data-action="clear">清空本卡论坛数据</button>
           </div>
-          <div class="nf-set-tip">数据随酒馆聊天自动保存；换聊天会显示该聊天自己的论坛。</div>
+          <div class="nf-set-tip">一张角色卡一个论坛：同一张卡的各个聊天共用。帖子只在 NPC 与用户发生事件后生成。</div>
         </div>`;
     }
 
@@ -101,12 +118,39 @@ export function mountUi(host, engine) {
         else renderFeed();
     }
 
+    function layout() {
+        if (!overlay) return;
+        const vv = window.visualViewport;
+        const vw = Math.max(280, Math.round((vv && vv.width) || window.innerWidth || document.documentElement.clientWidth || 390));
+        const vh = Math.max(320, Math.round((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight || 700));
+        overlay.style.position = 'fixed';
+        overlay.style.left = ((vv && vv.offsetLeft) || 0) + 'px';
+        overlay.style.top = ((vv && vv.offsetTop) || 0) + 'px';
+        overlay.style.width = vw + 'px';
+        overlay.style.height = vh + 'px';
+        overlay.style.right = 'auto';
+        overlay.style.bottom = 'auto';
+        const app = overlay.querySelector('.nf-app');
+        if (app) {
+            if (vw >= 600) {
+                app.style.width = Math.min(560, vw - 24) + 'px';
+                app.style.height = Math.min(720, vh - 40) + 'px';
+                app.style.borderRadius = '18px';
+            } else {
+                app.style.width = vw + 'px';
+                app.style.height = vh + 'px';
+                app.style.borderRadius = '0';
+            }
+        }
+    }
+
     function open() {
         ensureMounted();
         view = 'feed';
         currentPostId = null;
         isOpen = true;
         overlay.classList.remove('nf-hidden');
+        layout();
         render();
     }
     function close() {
@@ -120,6 +164,7 @@ export function mountUi(host, engine) {
             root.id = 'nf-root';
             root.innerHTML = `<button id="nf-orb" title="打开 NPC 论坛">💬</button>
             <div id="nf-overlay" class="nf-hidden">
+              <button id="nf-close-x" type="button" title="关闭">✕</button>
               <div class="nf-app">
                 <header class="nf-header">
                   <button id="nf-back" class="nf-icon nf-hidden" title="返回">‹</button>
@@ -131,6 +176,7 @@ export function mountUi(host, engine) {
                 <footer id="nf-footer">
                   <button id="nf-post-btn" type="button">＋ 让 NPC 发帖</button>
                   <button id="nf-scan-btn" type="button" title="重新扫描当前聊天里的帖子">🔍</button>
+                  <button id="nf-close2" type="button">关闭</button>
                 </footer>
               </div>
             </div>`;
@@ -153,6 +199,8 @@ export function mountUi(host, engine) {
     }
     function bindEvents() {
         root.querySelector('#nf-close').addEventListener('click', close);
+        root.querySelector('#nf-close-x')?.addEventListener('click', close);
+        root.querySelector('#nf-close2')?.addEventListener('click', close);
         backBtn.addEventListener('click', () => { view = 'feed'; render(); });
         root.querySelector('#nf-settings-btn').addEventListener('click', () => { view = view === 'settings' ? 'feed' : 'settings'; render(); });
         root.querySelector('#nf-post-btn').addEventListener('click', onPostClick);
@@ -164,13 +212,39 @@ export function mountUi(host, engine) {
             if (act) {
                 const a = act.getAttribute('data-action');
                 if (a === 'scan') { const n = engine.scanChat(); host.toast.info(`扫描完成，新增 ${n} 条帖子`); render(); }
-                else if (a === 'clear' && confirm('清空本聊天的所有论坛帖子？')) { engine.clearChat(); view = 'feed'; render(); }
+                else if (a === 'clear' && confirm('清空这张角色卡的论坛数据？')) { engine.clearCard(); view = 'feed'; render(); }
+                else if (a === 'test-api') {
+                    host.toast.info('正在测试论坛专用 API…');
+                    engine.testApi().then(r => {
+                        if (r.ok) host.toast.success('接口可用：' + (r.text || ''));
+                        else host.toast.error('接口不可用：' + (r.error || ''));
+                    });
+                }
+                else if (a === 'import-npclife') {
+                    const na = host.storage.readNpcLifeApi();
+                    if (!na) { host.toast.warn('没有找到 NPC Life 的接口配置'); return; }
+                    engine.updateSettings({ api: {
+                        mode: na.direct ? 'direct' : 'relay',
+                        apiurl: na.apiurl || '',
+                        key: na.key || '',
+                        model: na.model || '',
+                        temperature: Number.isFinite(Number(na.temperature)) ? Number(na.temperature) : 0.8,
+                    } });
+                    host.toast.success('已导入 NPC Life 的接口配置');
+                    render();
+                }
                 return;
             }
             const card = e.target.closest('.nf-card');
             if (card) { view = 'post'; currentPostId = card.getAttribute('data-post-id'); render(); }
         });
         bodyEl.addEventListener('change', (e) => {
+            const apiEl = e.target.closest('[data-api]');
+            if (apiEl) {
+                const k = apiEl.getAttribute('data-api');
+                engine.updateSettings({ api: { [k]: apiEl.value } });
+                return;
+            }
             const el = e.target.closest('[data-set]');
             if (!el) return;
             const key = el.getAttribute('data-set');
@@ -223,13 +297,15 @@ export function mountUi(host, engine) {
         if (engine.isBusy()) { host.toast.info('正在生成帖子，请稍候…'); return; }
         const char = host.chat.getCharacterName();
         if (!char) { host.toast.warn('请先在酒馆里选择一个角色卡并打开聊天'); return; }
+        const eventText = host.chat.getLatestEventText();
+        if (!eventText) { host.toast.warn('还没有可用的 NPC 与用户互动，先聊几句再发帖'); return; }
         const btn = document.getElementById('nf-post-btn');
         if (btn) { btn.disabled = true; btn.textContent = '生成中…'; }
         try {
-            const res = await engine.generatePost({ characterName: char });
+            const res = await engine.generatePost({ characterName: char, eventText });
             if (res.ok) { host.toast.success('📱 新帖子已发布到论坛'); view = 'feed'; render(); }
             else if (res.reason === 'parse') host.toast.warn('模型输出无法解析成帖子（未返回合法 forum JSON）');
-            else if (res.reason === 'no-api') host.toast.warn('当前环境无法后台生成（generateQuietPrompt 不可用）');
+            else if (res.reason === 'no-api') host.toast.warn('未配置论坛专用 API：点右上角 ⚙ 填写接口地址与模型');
             else if (res.reason === 'error') host.toast.error('生成失败：' + (res.error || ''));
             else host.toast.warn('生成未完成：' + res.reason);
         } finally {
@@ -269,7 +345,10 @@ export function mountUi(host, engine) {
 
     ensureMounted();
     for (const ms of [1500, 4000, 8000]) setTimeout(() => ensureMounted(), ms);
-    window.addEventListener('pageshow', () => ensureMounted());
+    window.addEventListener('pageshow', () => { ensureMounted(); if (isOpen) layout(); });
+    window.addEventListener('resize', () => { if (isOpen) layout(); });
+    window.addEventListener('orientationchange', () => setTimeout(() => { if (isOpen) layout(); }, 200));
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { if (isOpen) layout(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'hidden') ensureMounted(); });
 
     return {
