@@ -260,12 +260,20 @@ export function mountUi(host, engine) {
     function setupOrbDrag() {
         let pos = null;
         try { pos = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch (e) {}
+        const clampPos = (p) => {
+            const vw = window.innerWidth, vh = window.innerHeight;
+            if (!p || !Number.isFinite(p.left) || !Number.isFinite(p.top)) return null;
+            return { left: Math.max(0, Math.min(vw - 48, p.left)), top: Math.max(0, Math.min(vh - 48, p.top)) };
+        };
         const apply = () => {
-            if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
+            pos = clampPos(pos);
+            if (pos) {
                 orb.style.left = pos.left + 'px'; orb.style.top = pos.top + 'px'; orb.style.right = 'auto';
-            } else { orb.style.right = '6px'; orb.style.top = '40%'; orb.style.left = 'auto'; }
+            } else { orb.style.right = '6px'; orb.style.top = '30%'; orb.style.left = 'auto'; }
         };
         apply();
+        window.addEventListener('resize', apply);
+        window.addEventListener('orientationchange', () => setTimeout(apply, 200));
         let drag = null;
         orb.addEventListener('pointerdown', (ev) => {
             const r = orb.getBoundingClientRect();

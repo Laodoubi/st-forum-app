@@ -53,7 +53,7 @@ function parseCompletion(rawText, res) {
  */
 export async function callForumApi(host, api, messages, opts = {}) {
     if (!isApiConfigured(api)) throw new Error('未配置论坛专用 API（请填写接口地址与模型）');
-    const timeoutMs = Math.max(10, Math.min(300, Number(opts.timeoutMs) || 120000));
+    const timeoutMs = Math.max(10000, Math.min(300000, Number(opts.timeoutMs) || 120000));
     const maxTokens = Number(opts.maxTokens) || 1600;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
