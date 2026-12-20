@@ -73,6 +73,16 @@ function fallbackIdentity(cardKey) {
     return { nickname: NICK_POOL[h % NICK_POOL.length], handle: '@anon' + String(h % 100000).padStart(5, '0') };
 }
 
+function cleanInputText(s) {
+    let t = String(s == null ? '' : s);
+    try {
+        t = t.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+    } catch (e) {}
+    t = t.replace(/<%[\s\S]*?%>/g, '');
+    t = t.replace(/\\/g, '＼');
+    return t;
+}
+
 function leaksName(text, name) {
     const s = String(text || ''), n = String(name || '');
     if (!s || !n) return false;
@@ -88,16 +98,16 @@ function leaksName(text, name) {
 function profileBlock(profile) {
     if (!profile) return '';
     const lines = [];
-    if (profile.summary) lines.push(profile.summary);
+    if (profile.summary) lines.push(cleanInputText(profile.summary));
     if (Array.isArray(profile.people) && profile.people.length) {
-        lines.push(profile.people.slice(0, 8).map(p => `- ${p.alias || ''}｜${p.identity || ''}｜${p.relation || ''}`).join('\n'));
+        lines.push(profile.people.slice(0, 8).map(p => cleanInputText(`- ${p.alias || ''}｜${p.identity || ''}｜${p.relation || ''}`)).join('\n'));
     }
     if (!lines.length) return '';
     return `\n【论坛档案（内部参考，供理解人物关系；绝不可照抄其中真名/称号/身份/地名）】\n${lines.join('\n').slice(0, 900)}`;
 }
 
 function buildSystemPrompt(identity, appName, description, profile) {
-    const desc = description ? `\n【角色设定（仅供你把握语气与性格，绝不可把里面的真名/身份/地名写进帖子）】\n${String(description).slice(0, 1200)}` : '';
+    const desc = description ? `\n【角色设定（仅供你把握语气与性格，绝不可把里面的真名/身份/地名写进帖子）】\n${cleanInputText(description).slice(0, 1200)}` : '';
     const hasId = Boolean(identity && identity.nickname);
     const nick = hasId ? identity.nickname : '（请自拟匿名网名）';
     const hd = hasId && identity.handle ? identity.handle : '@（自拟ID）';
@@ -396,7 +406,7 @@ export function createForumEngine(host) {
             if (host.chat.getWorldbookText) {
                 try { wb = await host.chat.getWorldbookText(6000); } catch (e) {}
             }
-            const cardText = [details.text || '', wb ? '【世界书设定】\n' + wb : ''].join('\n\n').slice(0, 12000);
+            const cardText = cleanInputText([details.text || '', wb ? '【世界书设定】\n' + wb : ''].join('\n\n')).slice(0, 9000);
             const userName = host.chat.getUserName ? host.chat.getUserName() : '';
             const maxTokens = Math.max(2048, Number(api.maxTokens) || 4096);
             const timeoutMs = Math.max(15, Number(api.timeoutSec) || 180) * 1000;
@@ -488,7 +498,7 @@ export function createForumEngine(host) {
             const sys = buildSystemPrompt(hasIdent ? state.identity : null, appName, description || info.description || '', state.profile);
             const user = [
                 '【最近发生的事件（仅供理解，绝不可写出其中的真名/身份）】',
-                eventText || '（刚有一段互动，但事件内容暂缺）',
+                eventText ? cleanInputText(eventText) : '（刚有一段互动，但事件内容暂缺）',
                 '',
                 `请以匿名贴主的身份写一条论坛帖子${hasIdent ? `（网名「${state.identity.nickname}」）` : ''}，按要求只输出 \`\`\`forum 代码块。`,
             ].join('\n');
@@ -536,7 +546,7 @@ export function createForumEngine(host) {
     }
 
     function buildReplySystemPrompt(postAuthor, appName, description, acc, profile) {
-        const desc = description ? `\n【贴主设定（仅供把握语气，不可写进回复）】\n${String(description).slice(0, 800)}` : '';
+        const desc = description ? `\n【贴主设定（仅供把握语气，不可写进回复）】\n${cleanInputText(description).slice(0, 800)}` : '';
         return [
             `你是匿名论坛「${appName}」的评论区模拟器。`,
             `帖子作者「${postAuthor}」是一位匿名贴主，其人设如下（不得暴露真名/称号/地名）：${desc}`,
@@ -577,7 +587,7 @@ export function createForumEngine(host) {
             });
             lines.push('');
             lines.push('请写出后续回复，只输出 ```forum-reply 代码块 JSON。');
-            const messages = [{ role: 'system', content: sys }, { role: 'user', content: lines.join('\n') }];
+            const messages = [{ role: 'system', content: sys }, { role: 'user', content: cleanInputText(lines.join('\n')) }];
             const maxTokens = Math.max(256, Number(api.maxTokens) || 4096);
             const timeoutMs = Math.max(15, Number(api.timeoutSec) || 180) * 1000;
             const reply = await callForumApi(host, api, messages, { maxTokens, timeoutMs });

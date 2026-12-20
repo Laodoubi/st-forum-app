@@ -17,6 +17,16 @@ export function normalizeBaseUrl(rawUrl) {
         .replace(/\/+$/, '');
 }
 
+function sanitizeContent(s) {
+    let t = String(s == null ? '' : s);
+    try {
+        t = t.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+    } catch (e) {}
+    t = t.replace(/<%[\s\S]*?%>/g, '');
+    t = t.replace(/\\/g, '＼');
+    return t;
+}
+
 function extractTextContent(rawContent) {
     if (typeof rawContent === 'string') return rawContent;
     if (Array.isArray(rawContent)) {
@@ -83,13 +93,17 @@ function buildReasoningVariants(api) {
 async function requestOnce(host, api, messages, maxTokens, extra, signal, modeOverride) {
     const temperature = Number.isFinite(Number(api.temperature)) ? Number(api.temperature) : 0.8;
     const mode = modeOverride || api.mode;
+    const cleanMessages = (Array.isArray(messages) ? messages : []).map(m => ({
+        role: m.role || 'user',
+        content: sanitizeContent(m.content),
+    }));
     if (mode === 'direct') {
         const url = normalizeEndpoint(api.apiurl);
         const headers = { 'Content-Type': 'application/json' };
         if (String(api.key || '').trim()) headers.Authorization = 'Bearer ' + String(api.key).trim();
         const body = {
             model: String(api.model).trim(),
-            messages,
+            messages: cleanMessages,
             stream: false,
             temperature,
             max_tokens: maxTokens,
@@ -106,7 +120,7 @@ async function requestOnce(host, api, messages, maxTokens, extra, signal, modeOv
         reverse_proxy: normalizeBaseUrl(api.apiurl),
         proxy_password: String(api.key || '').trim(),
         model: String(api.model).trim(),
-        messages,
+        messages: cleanMessages,
         stream: false,
         temperature,
         max_tokens: maxTokens,
