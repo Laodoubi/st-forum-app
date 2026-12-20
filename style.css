@@ -292,3 +292,39 @@
 .nf-btn-danger { background: #4a1f27; color: #ffb3bd; }
 .nf-btn-danger:hover { background: #5c2630; }
 .nf-set-tip { font-size: 12px; color: #8b8ba0; line-height: 1.6; margin-top: 8px; }
+.nf-comment-form {
+  margin-top: 14px;
+  padding: 10px;
+  background: #1b1d29;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nf-comment-form-row { display: flex; gap: 8px; }
+.nf-comment-form select,
+.nf-comment-form input,
+.nf-comment-form textarea {
+  background: #14151d;
+  border: 1px solid #2f3142;
+  border-radius: 8px;
+  color: #e8e8f0;
+  padding: 8px;
+  font-size: 14px;
+}
+.nf-comment-form select { flex: 0 0 auto; width: 96px; }
+.nf-comment-form input { flex: 1; min-width: 0; }
+.nf-comment-form textarea { width: 100%; resize: vertical; min-height: 56px; box-sizing: border-box; }
+.nf-comment-form button {
+  align-self: flex-end;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 14px;
+  background: linear-gradient(135deg, #ff5f8f, #7b3ff2);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+  margin: 0;
+  width: auto;
+  height: auto;
+}

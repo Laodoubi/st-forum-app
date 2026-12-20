@@ -56,6 +56,10 @@ export function createHostAdapter() {
         getCharacterName() {
             return chat.getCharacterInfo().name;
         },
+        getUserName() {
+            const st = getST();
+            try { return String(st?.name1 || '').trim(); } catch (e) { return ''; }
+        },
         getRawChat() {
             const st = getST();
             return Array.isArray(st?.chat) ? st.chat : [];

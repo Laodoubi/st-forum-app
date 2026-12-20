@@ -54,6 +54,18 @@ export function mountUi(host, engine) {
           <div class="nf-stats">💬 ${(p.comments || []).length} 评论　↻ ${statForwards(p)} 转发　❤ ${statLikes(p)} 点赞</div>
           <div class="nf-comments-title">评论（${(p.comments || []).length}）</div>
           ${comments || '<div class="nf-empty">暂无评论</div>'}
+          <div class="nf-comment-form">
+            <div class="nf-comment-form-row">
+              <select id="nf-comment-role">
+                <option value="同好">同好</option>
+                <option value="苦主">苦主</option>
+                <option value="路人">路人</option>
+              </select>
+              <input id="nf-comment-name" type="text" placeholder="昵称（可留空）" maxlength="24">
+            </div>
+            <textarea id="nf-comment-text" rows="2" placeholder="以苦主 / 同好 / 路人身份留言…"></textarea>
+            <button type="button" id="nf-comment-submit">发表评论</button>
+          </div>
         </div>`;
     }
 
@@ -83,6 +95,8 @@ export function mountUi(host, engine) {
           <label class="nf-set-row"><span>自动发帖间隔（每 N 条角色回复发一帖）</span><input type="number" min="1" max="10" data-set="autoPostInterval" value="${Number(s.autoPostInterval) || 1}"></label>
           <label class="nf-set-row"><span>允许在剧情回复中发帖（向正文提示词注入规则）</span><input type="checkbox" data-set="injectRules" ${s.injectRules ? 'checked' : ''}></label>
           <label class="nf-set-row"><span>论坛名称</span><input type="text" data-set="appName" value="${escapeHtml(s.appName || DEFAULT_APP_NAME)}"></label>
+          <label class="nf-set-row"><span>本卡贴主网名（匿名）</span><input type="text" data-identity="nickname" value="${escapeHtml((engine.getIdentity() || {}).nickname || '')}"></label>
+          <label class="nf-set-row"><span>本卡贴主 @ID</span><input type="text" data-identity="handle" value="${escapeHtml((engine.getIdentity() || {}).handle || '')}"></label>
 
           <div class="nf-set-section">论坛专用 API（独立于前台聊天模型）</div>
           <label class="nf-set-row"><span>接口模式</span>
@@ -115,7 +129,7 @@ export function mountUi(host, engine) {
             <button type="button" class="nf-btn" data-action="scan">重新扫描当前聊天里的帖子</button>
             <button type="button" class="nf-btn nf-btn-danger" data-action="clear">清空本卡论坛数据</button>
           </div>
-          <div class="nf-set-tip">一张角色卡一个论坛：同一张卡的各个聊天共用。帖子只在 NPC 与用户发生事件后生成。</div>
+          <div class="nf-set-tip">一张角色卡一个论坛；帖子用匿名网名发布，绝不暴露角色与用户的真名/身份；帖子围绕 NPC 与用户发生的事件生成，评论区可供苦主/同好留言互动。</div>
         </div>`;
     }
 
@@ -218,6 +232,20 @@ export function mountUi(host, engine) {
         root.querySelector('#nf-post-btn').addEventListener('click', onPostClick);
         root.querySelector('#nf-scan-btn').addEventListener('click', () => { const n = engine.scanChat(); host.toast.info(`扫描完成，新增 ${n} 条帖子`); view = 'feed'; render(); });
         bodyEl.addEventListener('click', (e) => {
+            const submit = e.target.closest('#nf-comment-submit');
+            if (submit) {
+                const textEl = bodyEl.querySelector('#nf-comment-text');
+                const content = textEl ? textEl.value.trim() : '';
+                if (!content) { host.toast.warn('评论内容不能为空'); return; }
+                const nameEl = bodyEl.querySelector('#nf-comment-name');
+                const roleEl = bodyEl.querySelector('#nf-comment-role');
+                const role = roleEl ? roleEl.value : '路人';
+                const name = (nameEl && nameEl.value.trim()) || role;
+                if (engine.addComment(currentPostId, { author: name, content })) {
+                    host.toast.success('评论已发表');
+                }
+                return;
+            }
             const del = e.target.closest('.nf-del');
             if (del) { e.stopPropagation(); const id = del.getAttribute('data-del-id'); if (confirm('删除这条帖子？')) { engine.deletePost(id); view = 'feed'; render(); } return; }
             const act = e.target.closest('[data-action]');
@@ -256,6 +284,13 @@ export function mountUi(host, engine) {
             if (card) { view = 'post'; currentPostId = card.getAttribute('data-post-id'); render(); }
         });
         bodyEl.addEventListener('change', (e) => {
+            const idEl = e.target.closest('[data-identity]');
+            if (idEl) {
+                const k = idEl.getAttribute('data-identity');
+                const v = idEl.value.trim();
+                if (v) engine.updateIdentity({ [k]: v });
+                return;
+            }
             const apiEl = e.target.closest('[data-api]');
             if (apiEl) {
                 const k = apiEl.getAttribute('data-api');
