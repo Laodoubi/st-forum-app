@@ -12,10 +12,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
     injectRules: false,
     appName: DEFAULT_APP_NAME,
     api: {
-        mode: 'relay', // 'relay' = 酒馆后端转发；'direct' = 浏览器直连
+        mode: 'direct', // 'direct' = 浏览器直连（同 NPC Life 默认）；'relay' = 酒馆后端转发
         apiurl: '',
         key: '',
         model: '',
-        temperature: 0.8,
+        temperature: 0.5,
+        thinking: 'off', // off | default | low | medium | high | max
+        maxTokens: 4096,
+        timeoutSec: 180,
     },
 });

@@ -162,7 +162,9 @@ export function createForumEngine(host) {
                 { role: 'system', content: sys },
                 { role: 'user', content: user },
             ];
-            const reply = await callForumApi(host, api, messages, { maxTokens: 1600, timeoutMs: 120000 });
+            const maxTokens = Math.max(256, Number(api.maxTokens) || 4096);
+            const timeoutMs = Math.max(15, Number(api.timeoutSec) || 180) * 1000;
+            const reply = await callForumApi(host, api, messages, { maxTokens, timeoutMs });
             const posts = extractForumPosts(reply || '');
             const added = [];
             for (const p of posts) {
@@ -229,7 +231,7 @@ export function createForumEngine(host) {
         const api = settings.api || {};
         if (!isApiConfigured(api)) return { ok: false, error: '请先填写接口地址和模型名' };
         try {
-            const text = await callForumApi(host, api, [{ role: 'user', content: '请只回复两个字：可用' }], { maxTokens: 16, timeoutMs: 30000 });
+            const text = await callForumApi(host, api, [{ role: 'user', content: '请只回复两个字：可用' }], { maxTokens: 32, timeoutMs: 30000 });
             return { ok: true, text: String(text || '').slice(0, 60) };
         } catch (e) {
             return { ok: false, error: e?.message || String(e) };

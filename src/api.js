@@ -6,6 +6,7 @@ export function normalizeEndpoint(rawUrl) {
     const u = String(rawUrl || '').trim().replace(/\/+$/, '');
     if (!u) return '';
     if (/\/chat\/completions$/i.test(u)) return u;
+    if (/\/v1$/i.test(u)) return u + '/chat/completions';
     return u + '/chat/completions';
 }
 
@@ -39,63 +40,110 @@ function parseCompletion(rawText, res) {
     const str = String(content || '').trim();
     if (!str) {
         if (String(choice?.message?.reasoning_content || choice?.message?.reasoning || '').trim()) {
-            throw new Error('论坛 API 只返回了思考内容（reasoning），正文为空：请关闭深度思考或调大最大输出 token');
+            throw new Error('论坛 API 只返回了思考内容（reasoning），正文为空（尝试关闭思考模式或降低思考等级）');
         }
         throw new Error('论坛 API 返回内容为空');
     }
     return str;
 }
 
-/**
- * 论坛专用 API 调用：绝不回退到酒馆主聊天模型。
- * mode = relay：走酒馆后端 /api/backends/chat-completions/generate（用自定义 reverse_proxy + key + model）。
- * mode = direct：浏览器直接请求 OpenAI 兼容接口。
- */
-export async function callForumApi(host, api, messages, opts = {}) {
-    if (!isApiConfigured(api)) throw new Error('未配置论坛专用 API（请填写接口地址与模型）');
-    const timeoutMs = Math.max(10000, Math.min(300000, Number(opts.timeoutMs) || 120000));
-    const maxTokens = Number(opts.maxTokens) || 1600;
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-    try {
-        if (api.mode === 'direct') {
-            const url = normalizeEndpoint(api.apiurl);
-            const headers = { 'Content-Type': 'application/json' };
-            if (String(api.key || '').trim()) headers.Authorization = 'Bearer ' + String(api.key).trim();
-            const body = {
-                model: String(api.model).trim(),
-                messages,
-                stream: false,
-                temperature: Number.isFinite(Number(api.temperature)) ? Number(api.temperature) : 0.8,
-                max_tokens: maxTokens,
-            };
-            const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller?.signal });
-            const raw = await res.text();
-            return parseCompletion(raw, res);
+function buildReasoningVariants(api) {
+    const level = String(api?.thinking || 'off').trim().toLowerCase();
+    const hint = (String(api?.model || '') + ' ' + String(api?.apiurl || '')).toLowerCase();
+    const isDeepSeekOrArk = /deepseek|volces|ark\.|doubao/i.test(hint);
+    const isQwenOrSilicon = /qwen|dashscope|aliyuncs|siliconflow/i.test(hint);
+    const variants = [];
+    const push = (o) => {
+        if (o && !variants.some(v => JSON.stringify(v) === JSON.stringify(o))) variants.push(o);
+    };
+    if (level === 'default') { push({}); return variants; }
+    if (level === 'off') {
+        if (isDeepSeekOrArk) {
+            push({ thinking: { type: 'disabled' } });
+            push({ enable_thinking: false });
+            push({ reasoning_effort: 'none' });
+            push({});
+        } else if (isQwenOrSilicon) {
+            push({ enable_thinking: false });
+            push({ reasoning_effort: 'none' });
+            push({});
+        } else {
+            push({ reasoning_effort: 'none' });
+            push({ enable_thinking: false });
+            push({ thinking: { type: 'disabled' } });
+            push({});
         }
+        return variants;
+    }
+    push({ reasoning_effort: level });
+    push({});
+    return variants;
+}
 
-        const st = host.getST();
-        const reqHeaders = typeof st?.getRequestHeaders === 'function' ? st.getRequestHeaders() : {};
-        const base = normalizeBaseUrl(api.apiurl);
+async function requestOnce(host, api, messages, maxTokens, extra, signal) {
+    const temperature = Number.isFinite(Number(api.temperature)) ? Number(api.temperature) : 0.8;
+    if (api.mode === 'direct') {
+        const url = normalizeEndpoint(api.apiurl);
+        const headers = { 'Content-Type': 'application/json' };
+        if (String(api.key || '').trim()) headers.Authorization = 'Bearer ' + String(api.key).trim();
         const body = {
-            chat_completion_source: 'openai',
-            reverse_proxy: base,
-            proxy_password: String(api.key || '').trim(),
             model: String(api.model).trim(),
             messages,
             stream: false,
-            temperature: Number.isFinite(Number(api.temperature)) ? Number(api.temperature) : 0.8,
+            temperature,
             max_tokens: maxTokens,
+            ...extra,
         };
-        const res = await fetch('/api/backends/chat-completions/generate', {
-            method: 'POST',
-            headers: { ...(reqHeaders || {}), 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-            signal: controller?.signal,
-        });
-        const raw = await res.text();
-        return parseCompletion(raw, res);
-    } finally {
-        if (timer) clearTimeout(timer);
+        const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
+        return parseCompletion(await res.text(), res);
     }
+
+    const st = host.getST();
+    const reqHeaders = typeof st?.getRequestHeaders === 'function' ? st.getRequestHeaders() : {};
+    const body = {
+        chat_completion_source: 'openai',
+        reverse_proxy: normalizeBaseUrl(api.apiurl),
+        proxy_password: String(api.key || '').trim(),
+        model: String(api.model).trim(),
+        messages,
+        stream: false,
+        temperature,
+        max_tokens: maxTokens,
+        ...extra,
+    };
+    const res = await fetch('/api/backends/chat-completions/generate', {
+        method: 'POST',
+        headers: { ...(reqHeaders || {}), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal,
+    });
+    return parseCompletion(await res.text(), res);
+}
+
+/**
+ * 论坛专用 API 调用：绝不回退到酒馆主聊天模型。
+ * 自动处理思考类参数：若报参数不支持或只返回 reasoning，会换一种写法重试。
+ */
+export async function callForumApi(host, api, messages, opts = {}) {
+    if (!isApiConfigured(api)) throw new Error('未配置论坛专用 API（请填写接口地址与模型）');
+    const timeoutMs = Math.max(10000, Math.min(300000, Number(opts.timeoutMs) || 180000));
+    const maxTokens = Number(opts.maxTokens) || 4096;
+    const variants = buildReasoningVariants(api);
+    let lastErr = null;
+
+    for (const extra of variants) {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+        try {
+            return await requestOnce(host, api, messages, maxTokens, extra, controller?.signal);
+        } catch (e) {
+            lastErr = e;
+            const msg = String(e?.message || e);
+            const retryable = /reasoning|thinking|思考|reasoning_content|unsupported|unrecognized|unknown|不支持|未知/i.test(msg);
+            if (!retryable) throw e;
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+    throw lastErr || new Error('论坛 API 请求失败');
 }

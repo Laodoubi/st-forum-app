@@ -87,13 +87,25 @@ export function mountUi(host, engine) {
           <div class="nf-set-section">论坛专用 API（独立于前台聊天模型）</div>
           <label class="nf-set-row"><span>接口模式</span>
             <select data-api="mode">
-              <option value="relay" ${api.mode !== 'direct' ? 'selected' : ''}>酒馆转发（推荐，免 CORS）</option>
-              <option value="direct" ${api.mode === 'direct' ? 'selected' : ''}>浏览器直连</option>
+              <option value="direct" ${api.mode !== 'relay' ? 'selected' : ''}>浏览器直连（推荐）</option>
+              <option value="relay" ${api.mode === 'relay' ? 'selected' : ''}>酒馆转发（免 CORS）</option>
             </select>
           </label>
-          <label class="nf-set-row"><span>接口地址</span><input type="text" data-api="apiurl" value="${escapeHtml(api.apiurl || '')}" placeholder="https://api.deepseek.com/v1"></label>
+          <label class="nf-set-row"><span>接口地址</span><input type="text" data-api="apiurl" value="${escapeHtml(api.apiurl || '')}" placeholder="https://api.deepseek.com"></label>
           <label class="nf-set-row"><span>API Key</span><input type="password" data-api="key" value="${escapeHtml(api.key || '')}" placeholder="sk-..."></label>
-          <label class="nf-set-row"><span>模型名</span><input type="text" data-api="model" value="${escapeHtml(api.model || '')}" placeholder="deepseek-chat"></label>
+          <label class="nf-set-row"><span>模型名</span><input type="text" data-api="model" value="${escapeHtml(api.model || '')}" placeholder="deepseek-flash"></label>
+          <label class="nf-set-row"><span>温度</span><input type="number" min="0" max="2" step="0.1" data-api="temperature" value="${Number.isFinite(Number(api.temperature)) ? Number(api.temperature) : 0.5}"></label>
+          <label class="nf-set-row"><span>思考模式</span>
+            <select data-api="thinking">
+              <option value="off" ${(api.thinking || 'off') === 'off' ? 'selected' : ''}>关闭思考（推荐）</option>
+              <option value="default" ${api.thinking === 'default' ? 'selected' : ''}>模型默认</option>
+              <option value="low" ${api.thinking === 'low' ? 'selected' : ''}>低</option>
+              <option value="medium" ${api.thinking === 'medium' ? 'selected' : ''}>中</option>
+              <option value="high" ${api.thinking === 'high' ? 'selected' : ''}>高</option>
+            </select>
+          </label>
+          <label class="nf-set-row"><span>最大输出 Token</span><input type="number" min="256" max="32768" data-api="maxTokens" value="${Number(api.maxTokens) || 4096}"></label>
+          <label class="nf-set-row"><span>请求超时（秒）</span><input type="number" min="15" max="300" data-api="timeoutSec" value="${Number(api.timeoutSec) || 180}"></label>
           <div class="nf-set-actions">
             <button type="button" class="nf-btn" data-action="test-api">测试连接</button>
             <button type="button" class="nf-btn" data-action="import-npclife">从 NPC Life 导入接口配置</button>
@@ -223,12 +235,17 @@ export function mountUi(host, engine) {
                 else if (a === 'import-npclife') {
                     const na = host.storage.readNpcLifeApi();
                     if (!na) { host.toast.warn('没有找到 NPC Life 的接口配置'); return; }
+                    const re = String(na.reasoningEffort || '').toLowerCase();
+                    const thinking = ['off', 'low', 'medium', 'high', 'max', 'default'].includes(re) ? re : 'off';
                     engine.updateSettings({ api: {
                         mode: na.direct ? 'direct' : 'relay',
                         apiurl: na.apiurl || '',
                         key: na.key || '',
                         model: na.model || '',
-                        temperature: Number.isFinite(Number(na.temperature)) ? Number(na.temperature) : 0.8,
+                        temperature: Number.isFinite(Number(na.temperature)) ? Number(na.temperature) : 0.5,
+                        thinking,
+                        maxTokens: Number.isFinite(Number(na.maxTokens)) ? Number(na.maxTokens) : 4096,
+                        timeoutSec: Number.isFinite(Number(na.timeoutSec)) ? Number(na.timeoutSec) : 180,
                     } });
                     host.toast.success('已导入 NPC Life 的接口配置');
                     render();
@@ -242,7 +259,8 @@ export function mountUi(host, engine) {
             const apiEl = e.target.closest('[data-api]');
             if (apiEl) {
                 const k = apiEl.getAttribute('data-api');
-                engine.updateSettings({ api: { [k]: apiEl.value } });
+                const val = apiEl.type === 'number' ? Number(apiEl.value) : apiEl.value;
+                engine.updateSettings({ api: { [k]: val } });
                 return;
             }
             const el = e.target.closest('[data-set]');

@@ -158,6 +158,9 @@ export function createHostAdapter() {
                     model: String(api.model || ''),
                     direct: api.direct !== false,
                     temperature: Number(api.temperature),
+                    reasoningEffort: String(api.reasoningEffort || 'default'),
+                    maxTokens: Number(api.maxTokens),
+                    timeoutSec: Number(api.timeoutSec),
                 };
             } catch (e) { return null; }
         },
