@@ -59,6 +59,26 @@ export function tryParseJson(s) {
     return null;
 }
 
+export function extractJsonBlocks(text) {
+    const out = [];
+    if (!text) return out;
+    const fenceRe = /```[^\n]*\n?([\s\S]*?)```/g;
+    let m;
+    while ((m = fenceRe.exec(text)) !== null) {
+        const body = m[1];
+        const obj = tryParseJson(body.trim());
+        if (obj && typeof obj === 'object') out.push(obj);
+    }
+    if (!out.length) {
+        const raw = text.match(/\{[\s\S]*\}/);
+        if (raw) {
+            const obj = tryParseJson(raw[0]);
+            if (obj && typeof obj === 'object') out.push(obj);
+        }
+    }
+    return out;
+}
+
 export function extractForumPosts(text) {
     const out = [];
     if (!text) return out;

@@ -1,5 +1,5 @@
 import { DEFAULT_APP_NAME, DEFAULT_SETTINGS } from './constants.js';
-import { extractForumPosts, hashStr, makeId, postSig } from './parser.js';
+import { extractForumPosts, extractJsonBlocks, hashStr, makeId, postSig } from './parser.js';
 import { callForumApi, isApiConfigured } from './api.js';
 
 const NICK_POOL = [
@@ -30,11 +30,18 @@ function normalizePost(data) {
 function normalizeState(raw) {
     const s = raw && typeof raw === 'object' ? raw : {};
     const id = s.identity && typeof s.identity === 'object' ? s.identity : {};
+    const pf = s.profile && typeof s.profile === 'object' ? s.profile : {};
     return {
         posts: Array.isArray(s.posts) ? s.posts : [],
         lastAutoKey: String(s.lastAutoKey || ''),
         autoCounter: Number(s.autoCounter) || 0,
         identity: { nickname: String(id.nickname || ''), handle: String(id.handle || '') },
+        profile: {
+            forumName: String(pf.forumName || ''),
+            summary: String(pf.summary || ''),
+            people: Array.isArray(pf.people) ? pf.people : [],
+            initialized: Boolean(pf.initialized),
+        },
     };
 }
 
@@ -43,25 +50,53 @@ function fallbackIdentity(cardKey) {
     return { nickname: NICK_POOL[h % NICK_POOL.length], handle: '@anon' + String(h % 100000).padStart(5, '0') };
 }
 
-function buildSystemPrompt(identity, appName, description) {
+function leaksName(text, name) {
+    const s = String(text || ''), n = String(name || '');
+    if (!s || !n) return false;
+    if (s.includes(n)) return true;
+    if (n.length >= 3) {
+        for (let i = 0; i <= n.length - 2; i++) {
+            if (s.includes(n.slice(i, i + 2))) return true;
+        }
+    }
+    return false;
+}
+
+function profileBlock(profile) {
+    if (!profile) return '';
+    const lines = [];
+    if (profile.summary) lines.push(profile.summary);
+    if (Array.isArray(profile.people) && profile.people.length) {
+        lines.push(profile.people.slice(0, 8).map(p => `- ${p.alias || ''}｜${p.identity || ''}｜${p.relation || ''}`).join('\n'));
+    }
+    if (!lines.length) return '';
+    return `\n【论坛档案（内部参考，供理解人物关系；绝不可照抄其中真名/称号/身份/地名）】\n${lines.join('\n').slice(0, 900)}`;
+}
+
+function buildSystemPrompt(identity, appName, description, profile) {
     const desc = description ? `\n【角色设定（仅供你把握语气与性格，绝不可把里面的真名/身份/地名写进帖子）】\n${String(description).slice(0, 1200)}` : '';
+    const hasId = Boolean(identity && identity.nickname);
+    const nick = hasId ? identity.nickname : '（请自拟匿名网名）';
+    const hd = hasId && identity.handle ? identity.handle : '@（自拟ID）';
     return [
         `你是匿名论坛「${appName}」的发帖代笔。现在要替一位匿名贴主写一条帖子。`,
         `贴主是一个真实人物，但帖子是匿名的：绝对不能在帖子里暴露贴主或对方的真实姓名、称号、官职、门派、具体地名、年号等任何可识别信息。`,
         `用关系代词称呼：贴主自称“我/姐姐/阿姨/妈妈/娘亲”等，提到对方时用“儿子/孩子/乖宝/那孩子/小家伙/他”等模糊说法。`,
-        `贴主的论坛网名固定为「${identity.nickname}」（handle：${identity.handle}）。`,
+        hasId
+            ? `贴主的论坛网名固定为「${nick}」（handle：${hd}），本次发帖 author 必须原样写「${nick}」，handle 必须原样写「${hd}」。`
+            : `这是该角色第一次在本论坛发帖：请根据贴主的性格设定，替他/她取一个匿名但有个性的网名（3-8 字，不得包含真名、称号、地名、官职；例如“夜半听雨”“深巷闲人”）和一个 @handle，写进 author / handle 字段；之后会固定使用。`,
         `帖子必须用贴合贴主性格的第一人称口吻，围绕刚刚用户与贴主之间发生的事件来写。`,
         `只输出一个 \`\`\`forum 代码块，里面是严格合法的 JSON，不要输出代码块以外的任何文字。JSON 结构示例：`,
         '```forum',
-        `{"author":"${identity.nickname}","handle":"${identity.handle}","title":"帖子标题","body":"正文，2-4段，段间用\\n分隔","media":[],"comments":[{"author":"匿名网友A","content":"评论内容","replies":[{"author":"${identity.nickname}","content":"回复内容"}]}]}`,
+        `{"author":"${nick}","handle":"${hd}","title":"帖子标题","body":"正文，2-4段，段间用\\n分隔","media":[],"comments":[{"author":"夜半吃瓜","handle":"@qiaogua","content":"评论内容","replies":[{"author":"${nick}","content":"回复内容"}]}]}`,
         '```',
         `要求：`,
-        `- author 必须原样写「${identity.nickname}」，handle 必须原样写「${identity.handle}」；`,
-        `- title 简短有力，绝不包含真名/称号/地名；`,
-        `- body 具体、口语化、有细节，绝不出现任何真名、称号、师生/母子真实关系以外的身份信息、地址；`,
-        `- comments 至少 4 条：至少 1 条“苦主”视角（被蒙在鼓里的儿子/丈夫一类匿名网友，语气复杂、发酸或隐隐察觉），至少 1 条“同好”视角（热衷此道的匿名网友，求细节、拱火、评价、出主意），其余为普通匿名路人；`,
-        `- 评论者全部使用匿名网名，不得暴露任何真实身份；可留 1 条开放式提问/起哄评论，方便别人继续接话；`,
-        `- 不要输出代码块以外的任何文字。${desc}`,
+        `- author 按上文规则填写；title 简短有力，绝不包含真名/称号/地名；`,
+        `- body 具体、口语化、有细节，绝不出现任何真名、称号、身份、地址；`,
+        `- comments 安排 4-6 条匿名网友评论，各有鲜明网名与口吻：可以有看热闹的、求细节的、阴阳怪气的、像知情人一样发酸或试探的；所有评论者都用有辨识度的网名（如“夜半吃瓜”“巷口刘婶”），禁止“匿名网友A”“网友1”这类占位名，不得重名；`,
+        `- 评论里不要写“苦主”“同好”“路人”之类的身份标签；`,
+        `- 可留 1 条开放式提问/起哄评论，方便别人继续接话；`,
+        `- 不要输出代码块以外的任何文字。${desc}${profileBlock(profile)}`,
     ].join('\n');
 }
 
@@ -72,6 +107,43 @@ function buildInlineRuleText(appName) {
         '{"author":"匿名网名","handle":"@匿名ID","title":"标题","body":"正文","media":[],"comments":[{"author":"网友","content":"评论","replies":[]}]}',
         '帖子中绝不能出现角色真名、称号、身份、地名或用户的名字，用“我/儿子/乖宝/那孩子”等模糊称呼；评论者用匿名网名。仅当角色确实发帖时才输出代码块；正文中不要提及这个代码块。',
     ].join('\n');
+}
+
+function buildScanSystemPrompt() {
+    return [
+        '你是匿名论坛的策划。阅读下面这位角色的卡面资料，提炼用于匿名论坛的设定。',
+        '只输出一个 JSON 对象（放在代码块里也行），不要输出其他文字。JSON 结构：',
+        '{"forumName":"论坛名称","mainPenName":"主角色在论坛的匿名网名","mainHandle":"@主角色ID","summary":"人物关系与当前局势简述","people":[{"alias":"匿名化称呼","identity":"身份","relation":"与核心角色的关系"}]}',
+        '要求：',
+        '- forumName：2-6 个字，像一个匿名论坛的名字，氛围贴合卡面，不得包含角色真名、称号、地名、官职；',
+        '- mainPenName：3-8 字，匿名但有个性的网名，同样不得含真名/称号；mainHandle 以 @ 开头；',
+        '- summary：100-250 字，概括卡里最主要的人物关系（例如：谁是母亲/儿子/丈夫/姐妹/丫鬟/仇敌），以及当前局势，供之后写论坛帖时参考（内部参考）；',
+        '- people：列出 3-8 个关键人物，alias 用匿名化称呼（如“长子”“小丫鬟”“对家夫人”），identity 写身份，relation 写关系；',
+    ].join('\n');
+}
+
+function buildSeedSystemPrompt(forumName, profile, mainPenName) {
+    return [
+        `你是匿名论坛「${forumName}」的内容生成器。请根据人物档案，生成 5 条“论坛以往的帖子”（时间设定在最近剧情发生之前），供以后与剧情新帖做对比。`,
+        profileBlock(profile),
+        `要求：`,
+        `- 5 条帖子中：2-3 条由主要女性角色（网名固定为「${mainPenName}」）发布，围绕她的日常、身份处境、与身边人的关系；2 条由其他匿名网友发布（可以像知情人、同好或纯路人），风格各异；`,
+        `- 每条包含 author（网名）、handle（@ID）、title、body（2-4段，段间用\\n）、media（可为空数组）、comments（3-5 条，各有不同网名与语气）；`,
+        `- 所有网名要有辨识度，不同人不同网名，不得重名；`,
+        `- 严禁出现任何真实姓名、称号、官职、门派、具体地名；用“我/孩子/那孩子/家里那位”等模糊称呼；`,
+        `- 评论中不要出现“苦主”“同好”“路人”等身份标签字样；`,
+        `- 只输出一个 \`\`\`forum 代码块，内容为 JSON：{"posts":[ {...}, {...}, {...}, {...}, {...} ]}。`,
+    ].join('\n');
+}
+
+function extractSeedPosts(reply) {
+    const blocks = extractJsonBlocks(reply || '');
+    for (const b of blocks) {
+        if (b && Array.isArray(b.posts)) return b.posts;
+        if (Array.isArray(b) && b.length && b[0] && (b[0].title || b[0].body)) return b;
+        if (b && (b.title || b.body)) return [b];
+    }
+    return [];
 }
 
 export function createForumEngine(host) {
@@ -89,6 +161,7 @@ export function createForumEngine(host) {
         settings = {
             ...DEFAULT_SETTINGS,
             ...(raw && typeof raw === 'object' ? raw : {}),
+            userAccount: { ...DEFAULT_SETTINGS.userAccount, ...(raw && typeof raw.userAccount === 'object' && raw.userAccount ? raw.userAccount : {}) },
             api: { ...DEFAULT_SETTINGS.api, ...(raw && typeof raw.api === 'object' && raw.api ? raw.api : {}) },
         };
         return settings;
@@ -96,6 +169,7 @@ export function createForumEngine(host) {
     function updateSettings(patch) {
         const next = { ...settings, ...(patch || {}) };
         if (patch && patch.api && typeof patch.api === 'object') next.api = { ...(settings.api || {}), ...patch.api };
+        if (patch && patch.userAccount && typeof patch.userAccount === 'object') next.userAccount = { ...(settings.userAccount || {}), ...patch.userAccount };
         settings = next;
         host.storage.writeSettingsRaw(settings);
         applyPromptInjection();
@@ -109,7 +183,7 @@ export function createForumEngine(host) {
         const byCard = all && typeof all === 'object' && all.byCard && typeof all.byCard === 'object' ? all.byCard : {};
         state = normalizeState(byCard[cardKey]);
         let changed = false;
-        if (!state.identity.nickname) {
+        if (!state.identity.nickname && state.posts.length > 0) {
             state.identity = fallbackIdentity(cardKey);
             changed = true;
         }
@@ -118,7 +192,7 @@ export function createForumEngine(host) {
         const ident = state.identity;
         for (const p of state.posts) {
             const before = JSON.stringify(p);
-            if (charName && p.author === charName) {
+            if (ident.nickname && charName && p.author === charName) {
                 p.author = ident.nickname;
                 p.handle = ident.handle;
             }
@@ -152,6 +226,22 @@ export function createForumEngine(host) {
         notify();
         return state.identity;
     }
+    function resetIdentity() {
+        state.identity = { nickname: '', handle: '' };
+        saveCardState();
+        notify();
+    }
+
+    function getForumName() {
+        return String((state.profile && state.profile.forumName) || settings.appName || DEFAULT_APP_NAME);
+    }
+    function updateForumName(name) {
+        const v = String(name || '').trim();
+        state.profile = state.profile || {};
+        state.profile.forumName = v.slice(0, 16);
+        saveCardState();
+        notify();
+    }
 
     function sanitizeStrings(p, charName, userName) {
         const reps = [];
@@ -176,6 +266,7 @@ export function createForumEngine(host) {
     function getPosts() { return state.posts; }
     function getIdentity() { return state.identity; }
     function getCardKey() { return cardKey; }
+    function isInitialized() { return Boolean(state.profile && state.profile.initialized); }
     function clearCard() {
         state = normalizeState(null);
         saveCardState();
@@ -204,7 +295,7 @@ export function createForumEngine(host) {
         if (!p || !text) return false;
         p.comments = p.comments || [];
         p.comments.push({
-            author: String(author || '匿名网友').trim() || '匿名网友',
+            author: String(author || '网友').trim() || '网友',
             content: text,
             replies: [],
         });
@@ -240,6 +331,76 @@ export function createForumEngine(host) {
         return added;
     }
 
+    async function initializeCard({ force = false } = {}) {
+        if (busy) return { ok: false, reason: 'busy' };
+        if (isInitialized() && !force) return { ok: true, skipped: true, reason: 'already' };
+        const api = settings.api || {};
+        if (!isApiConfigured(api)) return { ok: false, reason: 'no-api' };
+        const info = host.chat.getCharacterInfo();
+        if (!info.name) return { ok: false, reason: 'no-character' };
+        busy = true; notify();
+        try {
+            const details = host.chat.getCardDetails ? host.chat.getCardDetails() : { name: info.name, text: info.description || '' };
+            let wb = '';
+            if (host.chat.getWorldbookText) {
+                try { wb = await host.chat.getWorldbookText(6000); } catch (e) {}
+            }
+            const cardText = [details.text || '', wb ? '【世界书设定】\n' + wb : ''].join('\n\n').slice(0, 12000);
+            const userName = host.chat.getUserName ? host.chat.getUserName() : '';
+            const maxTokens = Math.max(2048, Number(api.maxTokens) || 4096);
+            const timeoutMs = Math.max(15, Number(api.timeoutSec) || 180) * 1000;
+
+            const scanReply = await callForumApi(host, api, [
+                { role: 'system', content: buildScanSystemPrompt() },
+                { role: 'user', content: `【角色卡资料】\n${cardText || '（无详细描述）'}\n\n请输出 JSON。` },
+            ], { maxTokens: 1200, timeoutMs });
+            const scanObj = extractJsonBlocks(scanReply || '').find(o => o && !Array.isArray(o) && (o.forumName || o.summary || o.mainPenName)) || {};
+
+            let forumName = String(scanObj.forumName || '').trim();
+            let mainPenName = String(scanObj.mainPenName || '').trim();
+            let mainHandle = String(scanObj.mainHandle || '').trim();
+            const summary = String(scanObj.summary || '').trim().slice(0, 600);
+            let people = Array.isArray(scanObj.people) ? scanObj.people.filter(x => x && typeof x === 'object').slice(0, 8) : [];
+
+            if (!forumName || forumName.length > 16 || leaksName(forumName, info.name) || leaksName(forumName, userName)) {
+                forumName = settings.appName || DEFAULT_APP_NAME;
+            }
+            if (!mainPenName || mainPenName.length > 16 || leaksName(mainPenName, info.name) || leaksName(mainPenName, userName)) {
+                mainPenName = (state.identity && state.identity.nickname) || fallbackIdentity(cardKey).nickname;
+            }
+            if (!mainHandle) mainHandle = '@anon' + String(hashStr(mainPenName) % 100000).padStart(5, '0');
+
+            const profile = { forumName, summary, people, initialized: true };
+            if (!state.identity.nickname) {
+                state.identity = { nickname: mainPenName, handle: mainHandle };
+            }
+
+            const seedReply = await callForumApi(host, api, [
+                { role: 'system', content: buildSeedSystemPrompt(forumName, profile, state.identity.nickname) },
+                { role: 'user', content: '请生成 5 条以往帖子，只输出 ```forum 代码块 JSON。' },
+            ], { maxTokens: Math.max(2048, maxTokens), timeoutMs });
+            const seedPosts = extractSeedPosts(seedReply || '');
+
+            state.profile = profile;
+            let added = 0;
+            const ident = state.identity;
+            for (const p of seedPosts) {
+                if (!p || typeof p !== 'object') continue;
+                const isMain = Boolean(p.author && (p.author === mainPenName || p.author === ident.nickname));
+                if (isMain) { p.author = ident.nickname; p.handle = ident.handle; }
+                sanitizeStrings(p, info.name, userName);
+                if (addPost(p)) added++;
+            }
+            saveCardState();
+            return { ok: true, added, forumName, summary };
+        } catch (e) {
+            return { ok: false, reason: 'error', error: e?.message || String(e) };
+        } finally {
+            busy = false;
+            notify();
+        }
+    }
+
     async function generatePost({ characterName, description, eventText } = {}) {
         if (busy) return { ok: false, reason: 'busy' };
         const info = host.chat.getCharacterInfo();
@@ -249,15 +410,15 @@ export function createForumEngine(host) {
         if (!isApiConfigured(api)) return { ok: false, reason: 'no-api' };
         busy = true; notify();
         try {
-            const ident = ensureIdentity();
-            const appName = settings.appName || DEFAULT_APP_NAME;
+            const appName = getForumName();
             const userName = host.chat.getUserName ? host.chat.getUserName() : '';
-            const sys = buildSystemPrompt(ident, appName, description || info.description || '');
+            const hasIdent = Boolean(state.identity && state.identity.nickname);
+            const sys = buildSystemPrompt(hasIdent ? state.identity : null, appName, description || info.description || '', state.profile);
             const user = [
                 '【最近发生的事件（仅供理解，绝不可写出其中的真名/身份）】',
                 eventText || '（刚有一段互动，但事件内容暂缺）',
                 '',
-                `请以匿名贴主「${ident.nickname}」的身份写一条论坛帖子，按要求只输出 \`\`\`forum 代码块。`,
+                `请以匿名贴主的身份写一条论坛帖子${hasIdent ? `（网名「${state.identity.nickname}」）` : ''}，按要求只输出 \`\`\`forum 代码块。`,
             ].join('\n');
             const messages = [
                 { role: 'system', content: sys },
@@ -267,6 +428,20 @@ export function createForumEngine(host) {
             const timeoutMs = Math.max(15, Number(api.timeoutSec) || 180) * 1000;
             const reply = await callForumApi(host, api, messages, { maxTokens, timeoutMs });
             const posts = extractForumPosts(reply || '');
+            let ident = state.identity;
+            if (!hasIdent) {
+                const cand = posts[0] || {};
+                const nick = String(cand.author || '').trim();
+                let handle = String(cand.handle || '').trim();
+                if (!nick || nick.length > 16 || leaksName(nick, char) || leaksName(nick, userName)) {
+                    ident = fallbackIdentity(cardKey);
+                } else {
+                    if (!handle) handle = '@anon' + String(hashStr(nick) % 100000).padStart(5, '0');
+                    ident = { nickname: nick, handle };
+                }
+                state.identity = ident;
+                saveCardState();
+            }
             const added = [];
             for (const p of posts) {
                 p.author = ident.nickname;
@@ -280,6 +455,81 @@ export function createForumEngine(host) {
                 return { ok: false, reason: 'parse', raw: String(reply || '').slice(0, 300) };
             }
             return { ok: true, added };
+        } catch (e) {
+            return { ok: false, reason: 'error', error: e?.message || String(e) };
+        } finally {
+            busy = false;
+            notify();
+        }
+    }
+
+    function buildReplySystemPrompt(postAuthor, appName, description, acc, profile) {
+        const desc = description ? `\n【贴主设定（仅供把握语气，不可写进回复）】\n${String(description).slice(0, 800)}` : '';
+        return [
+            `你是匿名论坛「${appName}」的评论区模拟器。`,
+            `帖子作者「${postAuthor}」是一位匿名贴主，其人设如下（不得暴露真名/称号/地名）：${desc}`,
+            `现在有一位论坛用户「${acc.nickname || '用户'}」在帖子下发了新评论。`,
+            `请生成 1-3 条后续评论，只输出一个 \`\`\`forum-reply 代码块，JSON 结构：`,
+            '```forum-reply',
+            `{"comments":[{"author":"${postAuthor}","content":"回复用户的内容","replies":[]},{"author":"另一位网友网名","content":"...","replies":[]}]}`,
+            '```',
+            `要求：`,
+            `- 贴主「${postAuthor}」必须回复用户（至少 1 条），语气符合其人设；`,
+            `- 可让 1-2 位其他匿名网友加入讨论：可能是不明真相的知情人（发酸、质疑、试探）、看热闹出主意的，或普通路人；`,
+            `- 每位评论者要有辨识度的匿名网名和各自语气（如“夜半吃瓜”“巷口刘婶”），禁止“匿名网友A”“网友1”这类占位名，不得重名；`,
+            `- 不得出现任何真名、称号、身份、地址；不要在评论里写“苦主”“同好”“路人”等身份标签；`,
+            `- 只输出代码块，不要输出其他文字。${profileBlock(profile)}`,
+        ].join('\n');
+    }
+
+    async function generateReplies(postId) {
+        if (busy) return { ok: false, reason: 'busy' };
+        const p = state.posts.find(x => x.id === postId);
+        if (!p) return { ok: false, reason: 'no-post' };
+        const api = settings.api || {};
+        if (!isApiConfigured(api)) return { ok: false, reason: 'no-api' };
+        const acc = settings.userAccount || {};
+        const info = host.chat.getCharacterInfo();
+        busy = true; notify();
+        try {
+            const appName = getForumName();
+            const sys = buildReplySystemPrompt(p.author, appName, info.description || '', acc, state.profile);
+            const lines = [];
+            lines.push(`【帖子】${p.title}`);
+            lines.push(p.body);
+            lines.push('');
+            lines.push('【评论区（最后一条是用户刚发的）】');
+            (p.comments || []).forEach((c, i) => {
+                lines.push(`${i + 1}. ${c.author}：${c.content}`);
+                (c.replies || []).forEach(r => lines.push(`   ↳ ${r.author}：${r.content}`));
+            });
+            lines.push('');
+            lines.push('请写出后续回复，只输出 ```forum-reply 代码块 JSON。');
+            const messages = [{ role: 'system', content: sys }, { role: 'user', content: lines.join('\n') }];
+            const maxTokens = Math.max(256, Number(api.maxTokens) || 4096);
+            const timeoutMs = Math.max(15, Number(api.timeoutSec) || 180) * 1000;
+            const reply = await callForumApi(host, api, messages, { maxTokens, timeoutMs });
+            const objs = extractJsonBlocks(reply || '');
+            let newComments = [];
+            for (const o of objs) {
+                if (Array.isArray(o.comments)) newComments = newComments.concat(o.comments);
+                else if (o.author && o.content) newComments.push(o);
+            }
+            const existing = new Set((p.comments || []).map(c => String(c.content || '').trim()));
+            let added = 0;
+            for (const c of newComments) {
+                const content = String(c?.content || '').trim();
+                if (!content || existing.has(content)) continue;
+                existing.add(content);
+                p.comments.push({
+                    author: String(c?.author || '网友').trim() || '网友',
+                    content,
+                    replies: Array.isArray(c?.replies) ? c.replies.map(r => ({ author: String(r?.author || '网友'), content: String(r?.content || '') })) : [],
+                });
+                added++;
+            }
+            if (added) saveCardState();
+            return added ? { ok: true, added } : { ok: false, reason: 'parse' };
         } catch (e) {
             return { ok: false, reason: 'error', error: e?.message || String(e) };
         } finally {
@@ -346,7 +596,7 @@ export function createForumEngine(host) {
             host.prompt.setInjection('', 2);
             return;
         }
-        host.prompt.setInjection(buildInlineRuleText(settings.appName || DEFAULT_APP_NAME), 2);
+        host.prompt.setInjection(buildInlineRuleText(getForumName()), 2);
     }
 
     function subscribe(fn) {
@@ -358,8 +608,9 @@ export function createForumEngine(host) {
 
     return {
         loadSettings, getSettings, updateSettings,
-        loadCardState, getPosts, getIdentity, updateIdentity, getCardKey, clearCard, deletePost, addComment,
-        addPost, importFromMessage, scanChat, generatePost, handleAssistantMessage,
+        loadCardState, getPosts, getIdentity, updateIdentity, resetIdentity, getForumName, updateForumName,
+        getCardKey, isInitialized, clearCard, deletePost, addComment,
+        addPost, importFromMessage, scanChat, initializeCard, generatePost, generateReplies, handleAssistantMessage,
         applyPromptInjection, subscribe, isBusy, testApi,
     };
 }

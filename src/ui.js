@@ -37,6 +37,8 @@ export function mountUi(host, engine) {
     }
 
     function renderPostDetail(p) {
+        const acc = engine.getSettings().userAccount || {};
+        const accName = acc.nickname && acc.nickname.trim() ? acc.nickname.trim() : '未设置昵称（请先点右上角 👤）';
         const media = (p.media || []).map(m => `<div class="nf-media">${escapeHtml(m)}</div>`).join('');
         const comments = (p.comments || []).map(renderComment).join('');
         return `<div class="nf-post">
@@ -55,15 +57,8 @@ export function mountUi(host, engine) {
           <div class="nf-comments-title">评论（${(p.comments || []).length}）</div>
           ${comments || '<div class="nf-empty">暂无评论</div>'}
           <div class="nf-comment-form">
-            <div class="nf-comment-form-row">
-              <select id="nf-comment-role">
-                <option value="同好">同好</option>
-                <option value="苦主">苦主</option>
-                <option value="路人">路人</option>
-              </select>
-              <input id="nf-comment-name" type="text" placeholder="昵称（可留空）" maxlength="24">
-            </div>
-            <textarea id="nf-comment-text" rows="2" placeholder="以苦主 / 同好 / 路人身份留言…"></textarea>
+            <div class="nf-comment-as">以「${escapeHtml(accName)}」身份留言</div>
+            <textarea id="nf-comment-text" rows="2" placeholder="写评论…（发出后贴主/网友会回复）"></textarea>
             <button type="button" id="nf-comment-submit">发表评论</button>
           </div>
         </div>`;
@@ -93,10 +88,15 @@ export function mountUi(host, engine) {
           <label class="nf-set-row"><span>启用论坛</span><input type="checkbox" data-set="enabled" ${s.enabled ? 'checked' : ''}></label>
           <label class="nf-set-row"><span>自动发帖（NPC 与用户发生事件后，用专用 API 后台生成帖子）</span><input type="checkbox" data-set="autoPost" ${s.autoPost ? 'checked' : ''}></label>
           <label class="nf-set-row"><span>自动发帖间隔（每 N 条角色回复发一帖）</span><input type="number" min="1" max="10" data-set="autoPostInterval" value="${Number(s.autoPostInterval) || 1}"></label>
+          <label class="nf-set-row"><span>首次聊天后自动扫描角色卡（生成论坛名、人物关系、以往帖子）</span><input type="checkbox" data-set="autoInit" ${s.autoInit ? 'checked' : ''}></label>
           <label class="nf-set-row"><span>允许在剧情回复中发帖（向正文提示词注入规则）</span><input type="checkbox" data-set="injectRules" ${s.injectRules ? 'checked' : ''}></label>
-          <label class="nf-set-row"><span>论坛名称</span><input type="text" data-set="appName" value="${escapeHtml(s.appName || DEFAULT_APP_NAME)}"></label>
+          <label class="nf-set-row"><span>默认论坛名（未扫描时使用）</span><input type="text" data-set="appName" value="${escapeHtml(s.appName || DEFAULT_APP_NAME)}"></label>
+          <label class="nf-set-row"><span>本卡论坛名（扫描角色卡后自动生成）</span><input type="text" data-forumname="1" value="${escapeHtml(engine.getForumName ? engine.getForumName() : (s.appName || DEFAULT_APP_NAME))}"></label>
           <label class="nf-set-row"><span>本卡贴主网名（匿名）</span><input type="text" data-identity="nickname" value="${escapeHtml((engine.getIdentity() || {}).nickname || '')}"></label>
           <label class="nf-set-row"><span>本卡贴主 @ID</span><input type="text" data-identity="handle" value="${escapeHtml((engine.getIdentity() || {}).handle || '')}"></label>
+          <div class="nf-set-actions">
+            <button type="button" class="nf-btn" data-action="reset-identity">重置本卡贴主网名（下次发帖重新自拟）</button>
+          </div>
 
           <div class="nf-set-section">论坛专用 API（独立于前台聊天模型）</div>
           <label class="nf-set-row"><span>接口模式</span>
@@ -126,21 +126,36 @@ export function mountUi(host, engine) {
           </div>
 
           <div class="nf-set-actions">
+            <button type="button" class="nf-btn" data-action="init-card">扫描角色卡（生成论坛名/关系/以往帖子）</button>
             <button type="button" class="nf-btn" data-action="scan">重新扫描当前聊天里的帖子</button>
             <button type="button" class="nf-btn nf-btn-danger" data-action="clear">清空本卡论坛数据</button>
           </div>
-          <div class="nf-set-tip">一张角色卡一个论坛；帖子用匿名网名发布，绝不暴露角色与用户的真名/身份；帖子围绕 NPC 与用户发生的事件生成，评论区可供苦主/同好留言互动。</div>
+          <div class="nf-set-tip">一张角色卡一个论坛；首次聊天会自动扫描角色卡（人物关系、论坛名、以往帖子）；帖子用匿名网名发布，不暴露真实身份；帖子围绕 NPC 与用户的事件生成。</div>
+        </div>`;
+    }
+
+    function renderAccount() {
+        const acc = engine.getSettings().userAccount || {};
+        bodyEl.innerHTML = `<div class="nf-settings">
+          <div class="nf-set-section">我的论坛账号（所有角色卡通用）</div>
+          <label class="nf-set-row"><span>论坛昵称</span><input type="text" data-account="nickname" value="${escapeHtml(acc.nickname || '')}" placeholder="例如：夜半吃瓜"></label>
+          <label class="nf-set-row"><span>@ID</span><input type="text" data-account="handle" value="${escapeHtml(acc.handle || '')}" placeholder="@..."></label>
+          <div class="nf-set-actions">
+            <button type="button" class="nf-btn" data-action="save-account">保存账号</button>
+          </div>
+          <div class="nf-set-tip">你在帖子下留言时会用这个昵称；贴主和其他网友会根据你的留言内容回复你。</div>
         </div>`;
     }
 
     function render() {
         if (!root) return;
         const s = engine.getSettings();
-        if (titleEl) titleEl.textContent = s.appName || DEFAULT_APP_NAME;
+        if (titleEl) titleEl.textContent = (engine.getForumName && engine.getForumName()) || s.appName || DEFAULT_APP_NAME;
         if (backBtn) backBtn.classList.toggle('nf-hidden', view === 'feed');
-        if (footerEl) footerEl.style.display = view === 'settings' ? 'none' : 'flex';
+        if (footerEl) footerEl.style.display = (view === 'settings' || view === 'account') ? 'none' : 'flex';
         if (view === 'post') renderPost();
         else if (view === 'settings') renderSettings();
+        else if (view === 'account') renderAccount();
         else renderFeed();
     }
 
@@ -195,6 +210,7 @@ export function mountUi(host, engine) {
                 <header class="nf-header">
                   <button id="nf-back" class="nf-icon nf-hidden" title="返回">‹</button>
                   <div class="nf-title" id="nf-title">${escapeHtml(DEFAULT_APP_NAME)}</div>
+                  <button id="nf-account-btn" class="nf-icon" title="我的账号">👤</button>
                   <button id="nf-settings-btn" class="nf-icon" title="设置">⚙</button>
                   <button id="nf-close" class="nf-icon" title="关闭">×</button>
                 </header>
@@ -229,20 +245,27 @@ export function mountUi(host, engine) {
         root.querySelector('#nf-close2')?.addEventListener('click', close);
         backBtn.addEventListener('click', () => { view = 'feed'; render(); });
         root.querySelector('#nf-settings-btn').addEventListener('click', () => { view = view === 'settings' ? 'feed' : 'settings'; render(); });
+        root.querySelector('#nf-account-btn').addEventListener('click', () => { view = view === 'account' ? 'feed' : 'account'; render(); });
         root.querySelector('#nf-post-btn').addEventListener('click', onPostClick);
         root.querySelector('#nf-scan-btn').addEventListener('click', () => { const n = engine.scanChat(); host.toast.info(`扫描完成，新增 ${n} 条帖子`); view = 'feed'; render(); });
         bodyEl.addEventListener('click', (e) => {
             const submit = e.target.closest('#nf-comment-submit');
             if (submit) {
+                const acc = engine.getSettings().userAccount || {};
+                if (!acc.nickname || !acc.nickname.trim()) { host.toast.warn('请先点右上角 👤 设置你的论坛账号昵称'); return; }
                 const textEl = bodyEl.querySelector('#nf-comment-text');
                 const content = textEl ? textEl.value.trim() : '';
                 if (!content) { host.toast.warn('评论内容不能为空'); return; }
-                const nameEl = bodyEl.querySelector('#nf-comment-name');
-                const roleEl = bodyEl.querySelector('#nf-comment-role');
-                const role = roleEl ? roleEl.value : '路人';
-                const name = (nameEl && nameEl.value.trim()) || role;
-                if (engine.addComment(currentPostId, { author: name, content })) {
-                    host.toast.success('评论已发表');
+                if (engine.addComment(currentPostId, { author: acc.nickname.trim(), content })) {
+                    host.toast.success('评论已发表，等待回复…');
+                    const pid = currentPostId;
+                    engine.generateReplies(pid).then(res => {
+                        if (res && res.ok) host.toast.info(`有 ${res.added} 条新回复`);
+                        else if (res && res.reason === 'busy') host.toast.warn('正在生成中，稍等再试');
+                        else if (res && res.reason === 'no-api') host.toast.warn('未配置论坛专用 API');
+                        else if (res && res.reason === 'parse') host.toast.warn('回复生成失败（无法解析返回）');
+                        else if (res && res.reason === 'error') host.toast.warn('回复生成失败：' + (res.error || ''));
+                    });
                 }
                 return;
             }
@@ -251,7 +274,21 @@ export function mountUi(host, engine) {
             const act = e.target.closest('[data-action]');
             if (act) {
                 const a = act.getAttribute('data-action');
-                if (a === 'scan') { const n = engine.scanChat(); host.toast.info(`扫描完成，新增 ${n} 条帖子`); render(); }
+                if (a === 'save-account') { host.toast.success('论坛账号已保存'); view = 'feed'; render(); }
+                else if (a === 'init-card') {
+                    host.toast.info('正在扫描角色卡…');
+                    engine.initializeCard().then(res => {
+                        if (res && res.ok && res.added) host.toast.success(`已生成论坛「${res.forumName || ''}」，新增 ${res.added} 条以往帖子`);
+                        else if (res && res.ok && res.skipped) host.toast.info('这张卡已经扫描过了');
+                        else if (res && res.ok) host.toast.info('扫描完成，但没生成出新帖子');
+                        else if (res && res.reason === 'busy') host.toast.warn('正在生成中，稍等再试');
+                        else if (res && res.reason === 'no-api') host.toast.warn('未配置论坛专用 API');
+                        else if (res && res.reason === 'no-character') host.toast.warn('请先选择一个角色卡并打开聊天');
+                        else host.toast.warn('扫描失败：' + ((res && (res.error || res.reason)) || ''));
+                    });
+                }
+                else if (a === 'reset-identity') { engine.resetIdentity(); host.toast.info('已重置，下次发帖会重新自拟网名'); render(); }
+                else if (a === 'scan') { const n = engine.scanChat(); host.toast.info(`扫描完成，新增 ${n} 条帖子`); render(); }
                 else if (a === 'clear' && confirm('清空这张角色卡的论坛数据？')) { engine.clearCard(); view = 'feed'; render(); }
                 else if (a === 'test-api') {
                     host.toast.info('正在测试论坛专用 API…');
@@ -284,6 +321,17 @@ export function mountUi(host, engine) {
             if (card) { view = 'post'; currentPostId = card.getAttribute('data-post-id'); render(); }
         });
         bodyEl.addEventListener('change', (e) => {
+            const fnEl = e.target.closest('[data-forumname]');
+            if (fnEl) {
+                engine.updateForumName(fnEl.value);
+                return;
+            }
+            const accEl = e.target.closest('[data-account]');
+            if (accEl) {
+                const k = accEl.getAttribute('data-account');
+                engine.updateSettings({ userAccount: { [k]: accEl.value } });
+                return;
+            }
             const idEl = e.target.closest('[data-identity]');
             if (idEl) {
                 const k = idEl.getAttribute('data-identity');

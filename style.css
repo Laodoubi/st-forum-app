@@ -328,3 +328,16 @@
   width: auto;
   height: auto;
 }
+.nf-comment-as { font-size: 12px; color: #8b8ba0; line-height: 1.5; }
+.nf-role {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 5px;
+  margin-right: 4px;
+  border-radius: 4px;
+  background: #2a2438;
+  color: #c9a7ff;
+  vertical-align: middle;
+  font-weight: 500;
+}

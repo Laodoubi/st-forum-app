@@ -110,6 +110,55 @@ export function createHostAdapter() {
             const u = ex.user ? `【用户】${String(ex.user.message).slice(-1500)}\n` : '';
             return `${u}【${ex.assistant.name || '角色'}】${String(ex.assistant.message).slice(-2000)}`;
         },
+        getCardDetails() {
+            const st = getST();
+            if (!st) return { name: '', text: '' };
+            try {
+                if (st.groupId) return { name: '', text: '' };
+                if (st.characterId == null || !Array.isArray(st.characters)) return { name: '', text: '' };
+                const ch = st.characters[st.characterId];
+                const data = ch?.data && typeof ch.data === 'object' ? ch.data : (ch || {});
+                const parts = [];
+                const add = (label, v) => { const s = String(v || '').trim(); if (s) parts.push(`【${label}】\n${s}`); };
+                add('角色名', ch?.name || data?.name || st.name2);
+                add('简介', data?.description ?? ch?.description);
+                add('性格', data?.personality ?? ch?.personality);
+                add('场景', data?.scenario ?? ch?.scenario);
+                add('开场白', data?.first_mes ?? ch?.first_mes);
+                add('示例对话', data?.mes_example ?? ch?.mes_example);
+                const book = data?.character_book;
+                const entries = book && Array.isArray(book.entries) ? book.entries : null;
+                if (entries && entries.length) {
+                    const text = entries.map(e => String(e?.content || '')).filter(Boolean).join('\n');
+                    if (text) parts.push(`【角色卡世界书】\n${text.slice(0, 6000)}`);
+                }
+                return { name: String(ch?.name || data?.name || st?.name2 || '').trim(), text: parts.join('\n\n').slice(0, 12000) };
+            } catch (e) { return { name: '', text: '' }; }
+        },
+        async getWorldbookText(maxLen = 6000) {
+            try {
+                const th = globalThis.TavernHelper || globalThis.window?.TavernHelper;
+                if (!th || typeof th.getWorldbook !== 'function') return '';
+                const names = typeof th.getCharWorldbookNames === 'function' ? (th.getCharWorldbookNames('current') || {}) : {};
+                const list = [];
+                if (names.primary) list.push(names.primary);
+                if (Array.isArray(names.additional)) list.push(...names.additional);
+                if (!list.length) return '';
+                const chunks = [];
+                for (const n of list) {
+                    try {
+                        const entries = await th.getWorldbook(n);
+                        if (Array.isArray(entries)) {
+                            for (const e of entries) {
+                                const c = String(e?.content || '').trim();
+                                if (c) chunks.push(c);
+                            }
+                        }
+                    } catch (e) {}
+                }
+                return chunks.join('\n').slice(0, maxLen);
+            } catch (e) { return ''; }
+        },
     };
 
     const storage = {

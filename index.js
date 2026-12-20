@@ -77,6 +77,18 @@ async function boot() {
                 if (!eventText) return;
                 const key = `${sid}|${latest.message_id}|${latest.swipe_id}|${hashStr(latest.message)}`;
                 try {
+                    engine.loadCardState();
+                    if (!engine.isInitialized()) {
+                        const stg = engine.getSettings();
+                        if (stg.autoInit) {
+                            const initRes = await engine.initializeCard();
+                            if (initRes && initRes.ok && initRes.added) {
+                                host.toast.success(`📱 已扫描角色卡：论坛「${initRes.forumName || ''}」，新增 ${initRes.added} 条以往帖子`);
+                            } else if (initRes && initRes.ok === false && initRes.reason !== 'busy' && initRes.reason !== 'no-api') {
+                                host.toast.warn('角色卡扫描失败：' + (initRes.error || initRes.reason || ''));
+                            }
+                        }
+                    }
                     const res = await engine.handleAssistantMessage(latest, key, eventText);
                     if (res && res.ok) {
                         if (res.added && res.added.length) {

@@ -1,5 +1,5 @@
 export const PLUGIN_NAME = 'NPC 论坛 · Forum App';
-export const VERSION = '2.1.0';
+export const VERSION = '2.2.0';
 export const SETTINGS_SLOT = 'npc_forum';
 export const FORUMS_SLOT = 'npc_forum_forums';
 export const PROMPT_INJECT_ID = 'NPC_FORUM_RULES';
@@ -9,8 +9,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
     enabled: true,
     autoPost: true,
     autoPostInterval: 1,
+    autoInit: true,
     injectRules: false,
     appName: DEFAULT_APP_NAME,
+    userAccount: {
+        nickname: '',
+        handle: '',
+    },
     api: {
         mode: 'direct', // 'direct' = 浏览器直连（同 NPC Life 默认）；'relay' = 酒馆后端转发
         apiurl: '',
