@@ -5,6 +5,21 @@ const $ = window.jQuery;
 const toastr = window.toastr;
 const PREFIX = 'st_forum_';
 
+// —— 调试横幅：脚本没正常启动时能在屏幕上看到原因 ——
+function dbg(msg, err) {
+    try {
+        if (!document.body) { setTimeout(() => dbg(msg, err), 200); return; }
+        let el = document.getElementById('st-forum-debug');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'st-forum-debug';
+            el.style.cssText = 'position:fixed;left:8px;top:70px;z-index:2147483647;background:#b00020;color:#fff;padding:6px 10px;font:12px/1.4 monospace;border-radius:6px;max-width:80vw;white-space:pre-wrap;word-break:break-all;';
+            document.body.appendChild(el);
+        }
+        el.textContent = '[ForumApp] ' + msg + (err ? (' | ' + (err.stack || err.message || err)) : '');
+    } catch (e) {}
+}
+
 function getCtx() {
     try { return globalThis.SillyTavern?.getContext?.() || null; } catch (e) { return null; }
 }
@@ -287,19 +302,37 @@ function onCharacterRendered(messageId) {
 }
 
 let started = false;
-function init() {
+let stModule = null;
+
+async function getEventSource(ctx) {
+    if (ctx && ctx.eventSource) return ctx.eventSource;
+    for (const p of ['../../../../script.js', '../../../script.js', '../../script.js']) {
+        try {
+            const m = await import(p);
+            if (m && m.eventSource) { stModule = m; return m.eventSource; }
+        } catch (e) {}
+    }
+    return null;
+}
+
+async function init() {
     if (started) return;
     const ctx = getCtx();
-    if (!ctx || !ctx.eventSource || !ctx.event_types) {
-        setTimeout(init, 300);
+    const ev = await getEventSource(ctx);
+    if (!ev) {
+        dbg('等待 SillyTavern… ctx=' + !!ctx + ' eventSource=' + !!ev);
+        setTimeout(init, 400);
         return;
     }
     started = true;
-    try { buildFloatBtn(); } catch (e) { console.error('[ForumApp] build button failed', e); }
-    ctx.eventSource.on(ctx.event_types.MESSAGE_RECEIVED, onMessageReceived);
-    if (ctx.event_types.CHARACTER_MESSAGE_RENDERED) {
-        ctx.eventSource.on(ctx.event_types.CHARACTER_MESSAGE_RENDERED, onCharacterRendered);
-    }
+    try { buildFloatBtn(); dbg('按钮已创建'); } catch (e) { dbg('buildFloatBtn 失败', e); console.error('[ForumApp] build button failed', e); }
+    const types = (stModule && stModule.event_types) || (ctx && ctx.event_types) || {};
+    const EV_RECV = types.MESSAGE_RECEIVED || 'message_received';
+    const EV_REND = types.CHARACTER_MESSAGE_RENDERED || 'character_message_rendered';
+    ev.on(EV_RECV, onMessageReceived);
+    ev.on(EV_REND, onCharacterRendered);
+    dbg('ready (eventSource=' + (ctx && ctx.eventSource ? 'ctx' : 'import') + ')');
+    setTimeout(() => { const el = document.getElementById('st-forum-debug'); if (el) el.remove(); }, 8000);
     console.log('[ForumApp] ready');
 }
 
