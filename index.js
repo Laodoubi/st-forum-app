@@ -213,7 +213,7 @@ function buildFloatBtn() {
     btn.id = 'st-forum-fab';
     btn.title = '论坛';
     btn.textContent = '🧵';
-    btn.style.cssText = 'position:fixed;right:16px;bottom:120px;z-index:2147483647;width:52px;height:52px;border-radius:50%;border:none;background:linear-gradient(135deg,#ff5f8f,#7b3ff2);color:#fff;font-size:24px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35);';
+    btn.style.cssText = 'position:fixed;right:16px;top:150px;z-index:2147483647;width:52px;height:52px;border-radius:50%;border:none;padding:0;display:flex;align-items:center;justify-content:center;line-height:1;background:linear-gradient(135deg,#ff5f8f,#7b3ff2);color:#fff;font-size:24px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35);';
     btn.addEventListener('click', () => { ensureUI(); showFeed(); els.root.classList.add('open'); });
     document.body.appendChild(btn);
     dbg('按钮已创建 ' + (document.getElementById('st-forum-fab') ? 'ok' : 'missing'));
