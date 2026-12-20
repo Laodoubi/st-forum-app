@@ -80,9 +80,10 @@ function buildReasoningVariants(api) {
     return variants;
 }
 
-async function requestOnce(host, api, messages, maxTokens, extra, signal) {
+async function requestOnce(host, api, messages, maxTokens, extra, signal, modeOverride) {
     const temperature = Number.isFinite(Number(api.temperature)) ? Number(api.temperature) : 0.8;
-    if (api.mode === 'direct') {
+    const mode = modeOverride || api.mode;
+    if (mode === 'direct') {
         const url = normalizeEndpoint(api.apiurl);
         const headers = { 'Content-Type': 'application/json' };
         if (String(api.key || '').trim()) headers.Authorization = 'Bearer ' + String(api.key).trim();
@@ -129,21 +130,67 @@ export async function callForumApi(host, api, messages, opts = {}) {
     const timeoutMs = Math.max(10000, Math.min(300000, Number(opts.timeoutMs) || 180000));
     const maxTokens = Number(opts.maxTokens) || 4096;
     const variants = buildReasoningVariants(api);
+    const modes = api.mode === 'direct' ? ['direct'] : ['relay', 'direct'];
     let lastErr = null;
 
-    for (const extra of variants) {
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-        try {
-            return await requestOnce(host, api, messages, maxTokens, extra, controller?.signal);
-        } catch (e) {
-            lastErr = e;
-            const msg = String(e?.message || e);
-            const retryable = /reasoning|thinking|思考|reasoning_content|unsupported|unrecognized|unknown|不支持|未知/i.test(msg);
-            if (!retryable) throw e;
-        } finally {
-            if (timer) clearTimeout(timer);
+    for (let mi = 0; mi < modes.length; mi++) {
+        const mode = modes[mi];
+        const modeVariants = mode === 'relay' ? [{}] : variants;
+        for (const extra of modeVariants) {
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+            try {
+                return await requestOnce(host, api, messages, maxTokens, extra, controller?.signal, mode);
+            } catch (e) {
+                lastErr = e;
+                const msg = String(e?.message || e);
+                const isAbort = e?.name === 'AbortError' || /aborted|timeout|超时/i.test(msg);
+                if (isAbort) throw e;
+                const retryable = /reasoning|thinking|思考|reasoning_content|unsupported|unrecognized|unknown|不支持|未知|cors|failed to fetch|networkerror|load failed|http 5|http 4/i.test(msg);
+                if (!retryable) {
+                    if (mi === 0 && modes.length > 1) break; // 转发失败 → 试一次直连
+                    throw e;
+                }
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
         }
     }
     throw lastErr || new Error('论坛 API 请求失败');
+}
+
+export async function fetchModelList(host, api) {
+    const raw = String(api?.apiurl || '').trim();
+    if (!raw) return { ok: false, error: '请先填写接口地址' };
+    const base = normalizeBaseUrl(raw);
+    const url = base + '/models';
+
+    if (api.mode === 'relay') {
+        try {
+            const th = globalThis.TavernHelper || globalThis.window?.TavernHelper;
+            if (th && typeof th.getModelList === 'function') {
+                const list = await th.getModelList({ apiurl: raw, key: String(api.key || '').trim() });
+                if (Array.isArray(list) && list.length) {
+                    const ids = list.map(x => typeof x === 'string' ? x : String(x?.id || x?.name || '')).filter(Boolean);
+                    return { ok: true, models: Array.from(new Set(ids)).sort() };
+                }
+            }
+        } catch (e) {}
+    }
+
+    try {
+        const headers = {};
+        if (String(api.key || '').trim()) headers.Authorization = 'Bearer ' + String(api.key).trim();
+        const res = await fetch(url, { method: 'GET', headers });
+        const text = await res.text();
+        if (!res.ok) return { ok: false, error: `HTTP ${res.status}: ${String(text || '').slice(0, 160)}` };
+        const data = JSON.parse(text);
+        const rawList = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : Array.isArray(data) ? data : [];
+        const ids = rawList.map(m => typeof m === 'string' ? m : String(m?.id || m?.name || '').replace(/^models\//, '')).filter(Boolean);
+        const unique = Array.from(new Set(ids)).sort();
+        if (!unique.length) return { ok: false, error: '接口返回的模型列表为空' };
+        return { ok: true, models: unique };
+    } catch (e) {
+        return { ok: false, error: '获取模型失败：' + (e?.message || String(e)) };
+    }
 }

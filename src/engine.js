@@ -1,6 +1,6 @@
 import { DEFAULT_APP_NAME, DEFAULT_SETTINGS } from './constants.js';
 import { extractForumPosts, extractJsonBlocks, hashStr, makeId, postSig } from './parser.js';
-import { callForumApi, isApiConfigured } from './api.js';
+import { callForumApi, fetchModelList, isApiConfigured } from './api.js';
 
 const NICK_POOL = [
     '夜半私语', '月下听风', '深闺闲话', '旧时月色', '匿名姐妹', '灯下夜话',
@@ -265,8 +265,17 @@ export function createForumEngine(host) {
 
     function getPosts() { return state.posts; }
     function getIdentity() { return state.identity; }
+    function getProfile() { return state.profile; }
     function getCardKey() { return cardKey; }
     function isInitialized() { return Boolean(state.profile && state.profile.initialized); }
+    function resetForNewChat() {
+        state.posts = [];
+        state.lastAutoKey = '';
+        state.autoCounter = 0;
+        state.profile = { ...state.profile, initialized: false };
+        saveCardState();
+        notify();
+    }
     function clearCard() {
         state = normalizeState(null);
         saveCardState();
@@ -375,11 +384,14 @@ export function createForumEngine(host) {
                 state.identity = { nickname: mainPenName, handle: mainHandle };
             }
 
-            const seedReply = await callForumApi(host, api, [
-                { role: 'system', content: buildSeedSystemPrompt(forumName, profile, state.identity.nickname) },
-                { role: 'user', content: '请生成 5 条以往帖子，只输出 ```forum 代码块 JSON。' },
-            ], { maxTokens: Math.max(2048, maxTokens), timeoutMs });
-            const seedPosts = extractSeedPosts(seedReply || '');
+            let seedPosts = [];
+            if (!force) {
+                const seedReply = await callForumApi(host, api, [
+                    { role: 'system', content: buildSeedSystemPrompt(forumName, profile, state.identity.nickname) },
+                    { role: 'user', content: '请生成 5 条以往帖子，只输出 ```forum 代码块 JSON。' },
+                ], { maxTokens: Math.max(2048, maxTokens), timeoutMs });
+                seedPosts = extractSeedPosts(seedReply || '');
+            }
 
             state.profile = profile;
             let added = 0;
@@ -580,6 +592,12 @@ export function createForumEngine(host) {
         return await generatePost({ characterName: latest?.name || host.chat.getCharacterName(), eventText });
     }
 
+    async function fetchModels() {
+        const api = settings.api || {};
+        if (!String(api.apiurl || '').trim()) return { ok: false, error: '请先填写接口地址' };
+        return await fetchModelList(host, api);
+    }
+
     async function testApi() {
         const api = settings.api || {};
         if (!isApiConfigured(api)) return { ok: false, error: '请先填写接口地址和模型名' };
@@ -608,9 +626,9 @@ export function createForumEngine(host) {
 
     return {
         loadSettings, getSettings, updateSettings,
-        loadCardState, getPosts, getIdentity, updateIdentity, resetIdentity, getForumName, updateForumName,
-        getCardKey, isInitialized, clearCard, deletePost, addComment,
+        loadCardState, getPosts, getIdentity, getProfile, updateIdentity, resetIdentity, getForumName, updateForumName,
+        getCardKey, isInitialized, resetForNewChat, clearCard, deletePost, addComment,
         addPost, importFromMessage, scanChat, initializeCard, generatePost, generateReplies, handleAssistantMessage,
-        applyPromptInjection, subscribe, isBusy, testApi,
+        applyPromptInjection, subscribe, isBusy, testApi, fetchModels,
     };
 }

@@ -127,6 +127,12 @@ async function boot() {
             reload();
         });
         host.events.on(ev.APP_READY, reload);
+        host.events.on(ev.CHAT_CREATED || 'chat_created', () => {
+            engine.loadCardState();
+            engine.resetForNewChat();
+            ui.ensureMounted();
+            ui.render();
+        });
         host.events.on(ev.MESSAGE_DELETED, () => { engine.loadCardState(); ui.render(); });
         host.events.on(ev.MESSAGE_EDITED, () => { engine.scanChat(); ui.render(); });
 

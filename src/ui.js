@@ -8,6 +8,7 @@ export function mountUi(host, engine) {
     let view = 'feed';
     let currentPostId = null;
     let isOpen = false;
+    let apiModels = [];
 
     function statLikes(p) { return p.likes != null ? p.likes : Math.floor(seededRand(hashStr(String(p.id) + 'like')) * 500 + 20); }
     function statForwards(p) { return p.forwards != null ? p.forwards : Math.floor(seededRand(hashStr(String(p.id) + 'fwd')) * 30); }
@@ -83,7 +84,6 @@ export function mountUi(host, engine) {
 
     function renderSettings() {
         const s = engine.getSettings();
-        const api = s.api || {};
         bodyEl.innerHTML = `<div class="nf-settings">
           <label class="nf-set-row"><span>启用论坛</span><input type="checkbox" data-set="enabled" ${s.enabled ? 'checked' : ''}></label>
           <label class="nf-set-row"><span>自动发帖（NPC 与用户发生事件后，用专用 API 后台生成帖子）</span><input type="checkbox" data-set="autoPost" ${s.autoPost ? 'checked' : ''}></label>
@@ -97,7 +97,52 @@ export function mountUi(host, engine) {
           <div class="nf-set-actions">
             <button type="button" class="nf-btn" data-action="reset-identity">重置本卡贴主网名（下次发帖重新自拟）</button>
           </div>
+          <div class="nf-set-actions">
+            <button type="button" class="nf-btn" data-action="scan">重新扫描当前聊天里的帖子</button>
+            <button type="button" class="nf-btn nf-btn-danger" data-action="clear">清空本卡论坛数据</button>
+          </div>
+          <div class="nf-set-tip">一张角色卡一个论坛；首次聊天会自动扫描角色卡（人物关系、论坛名、以往帖子）；接口设置在顶栏 🔌，人物档案在 🧭。</div>
+        </div>`;
+    }
 
+    function renderProfile() {
+        const info = (host.chat.getCharacterInfo && host.chat.getCharacterInfo()) || { name: '' };
+        const prof = (engine.getProfile && engine.getProfile()) || {};
+        const people = Array.isArray(prof.people) ? prof.people : [];
+        const ident = engine.getIdentity ? engine.getIdentity() : {};
+        const scanned = Boolean(prof.initialized);
+        bodyEl.innerHTML = `<div class="nf-profile">
+          <div class="nf-profile-head">
+            <div class="nf-profile-info">
+              <div class="nf-profile-title">${escapeHtml(prof.forumName || engine.getForumName())}</div>
+              <div class="nf-profile-sub">角色卡：${escapeHtml(info.name || '未选择')}${ident.nickname ? ' · 本卡网名：' + escapeHtml(ident.nickname) : ''}</div>
+            </div>
+            <button type="button" class="nf-btn" data-action="init-card">${scanned ? '重新扫描' : '扫描角色卡'}</button>
+          </div>
+          <div class="nf-profile-section">
+            <div class="nf-profile-label">人物关系</div>
+            ${prof.summary ? `<div class="nf-profile-summary">${escapeHtml(prof.summary)}</div>` : ''}
+            ${people.length ? people.map(p => `<div class="nf-person">
+                <div class="nf-person-alias">${escapeHtml(p.alias || '—')}</div>
+                <div class="nf-person-body">
+                  <div class="nf-person-id">${escapeHtml(p.identity || '')}</div>
+                  <div class="nf-person-rel">${escapeHtml(p.relation || '')}</div>
+                </div>
+              </div>`).join('') : '<div class="nf-empty">还没有扫描角色卡。<br>点上方「扫描角色卡」，会根据卡面生成论坛名、人物关系和以往帖子。</div>'}
+            <div class="nf-set-tip">扫描会读取角色卡（以及酒馆助手绑定的世界书）并调用论坛专用 API；点「重新扫描」可更新档案。</div>
+          </div>
+        </div>`;
+    }
+
+    function renderApi() {
+        const api = engine.getSettings().api || {};
+        const cur = api.model || '';
+        const list = apiModels.slice();
+        if (cur && !list.includes(cur)) list.unshift(cur);
+        const opts = list.length
+            ? list.map(m => `<option value="${escapeHtml(m)}" ${m === cur ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')
+            : '<option value="">— 点「获取模型」 —</option>';
+        bodyEl.innerHTML = `<div class="nf-settings">
           <div class="nf-set-section">论坛专用 API（独立于前台聊天模型）</div>
           <label class="nf-set-row"><span>接口模式</span>
             <select data-api="mode">
@@ -107,7 +152,12 @@ export function mountUi(host, engine) {
           </label>
           <label class="nf-set-row"><span>接口地址</span><input type="text" data-api="apiurl" value="${escapeHtml(api.apiurl || '')}" placeholder="https://api.deepseek.com"></label>
           <label class="nf-set-row"><span>API Key</span><input type="password" data-api="key" value="${escapeHtml(api.key || '')}" placeholder="sk-..."></label>
-          <label class="nf-set-row"><span>模型名</span><input type="text" data-api="model" value="${escapeHtml(api.model || '')}" placeholder="deepseek-flash"></label>
+          <div class="nf-set-row nf-model-row"><span>模型</span>
+            <div class="nf-model-ctrl">
+              <select data-api="model" id="nf-model-select">${opts}</select>
+              <button type="button" class="nf-btn" data-action="fetch-models">获取模型</button>
+            </div>
+          </div>
           <label class="nf-set-row"><span>温度</span><input type="number" min="0" max="2" step="0.1" data-api="temperature" value="${Number.isFinite(Number(api.temperature)) ? Number(api.temperature) : 0.5}"></label>
           <label class="nf-set-row"><span>思考模式</span>
             <select data-api="thinking">
@@ -124,13 +174,7 @@ export function mountUi(host, engine) {
             <button type="button" class="nf-btn" data-action="test-api">测试连接</button>
             <button type="button" class="nf-btn" data-action="import-npclife">从 NPC Life 导入接口配置</button>
           </div>
-
-          <div class="nf-set-actions">
-            <button type="button" class="nf-btn" data-action="init-card">扫描角色卡（生成论坛名/关系/以往帖子）</button>
-            <button type="button" class="nf-btn" data-action="scan">重新扫描当前聊天里的帖子</button>
-            <button type="button" class="nf-btn nf-btn-danger" data-action="clear">清空本卡论坛数据</button>
-          </div>
-          <div class="nf-set-tip">一张角色卡一个论坛；首次聊天会自动扫描角色卡（人物关系、论坛名、以往帖子）；帖子用匿名网名发布，不暴露真实身份；帖子围绕 NPC 与用户的事件生成。</div>
+          <div class="nf-set-tip">扫描角色卡、自动发帖、评论回复都用这个 API，不占用前台聊天模型；模型从列表选择，不用手填。</div>
         </div>`;
     }
 
@@ -152,10 +196,12 @@ export function mountUi(host, engine) {
         const s = engine.getSettings();
         if (titleEl) titleEl.textContent = (engine.getForumName && engine.getForumName()) || s.appName || DEFAULT_APP_NAME;
         if (backBtn) backBtn.classList.toggle('nf-hidden', view === 'feed');
-        if (footerEl) footerEl.style.display = (view === 'settings' || view === 'account') ? 'none' : 'flex';
+        if (footerEl) footerEl.style.display = (view === 'settings' || view === 'account' || view === 'profile' || view === 'api') ? 'none' : 'flex';
         if (view === 'post') renderPost();
         else if (view === 'settings') renderSettings();
         else if (view === 'account') renderAccount();
+        else if (view === 'profile') renderProfile();
+        else if (view === 'api') renderApi();
         else renderFeed();
     }
 
@@ -210,6 +256,8 @@ export function mountUi(host, engine) {
                 <header class="nf-header">
                   <button id="nf-back" class="nf-icon nf-hidden" title="返回">‹</button>
                   <div class="nf-title" id="nf-title">${escapeHtml(DEFAULT_APP_NAME)}</div>
+                  <button id="nf-profile-btn" class="nf-icon" title="角色档案">🧭</button>
+                  <button id="nf-api-btn" class="nf-icon" title="接口">🔌</button>
                   <button id="nf-account-btn" class="nf-icon" title="我的账号">👤</button>
                   <button id="nf-settings-btn" class="nf-icon" title="设置">⚙</button>
                   <button id="nf-close" class="nf-icon" title="关闭">×</button>
@@ -246,6 +294,8 @@ export function mountUi(host, engine) {
         backBtn.addEventListener('click', () => { view = 'feed'; render(); });
         root.querySelector('#nf-settings-btn').addEventListener('click', () => { view = view === 'settings' ? 'feed' : 'settings'; render(); });
         root.querySelector('#nf-account-btn').addEventListener('click', () => { view = view === 'account' ? 'feed' : 'account'; render(); });
+        root.querySelector('#nf-profile-btn').addEventListener('click', () => { view = view === 'profile' ? 'feed' : 'profile'; render(); });
+        root.querySelector('#nf-api-btn').addEventListener('click', () => { view = view === 'api' ? 'feed' : 'api'; render(); });
         root.querySelector('#nf-post-btn').addEventListener('click', onPostClick);
         root.querySelector('#nf-scan-btn').addEventListener('click', () => { const n = engine.scanChat(); host.toast.info(`扫描完成，新增 ${n} 条帖子`); view = 'feed'; render(); });
         bodyEl.addEventListener('click', (e) => {
@@ -276,8 +326,9 @@ export function mountUi(host, engine) {
                 const a = act.getAttribute('data-action');
                 if (a === 'save-account') { host.toast.success('论坛账号已保存'); view = 'feed'; render(); }
                 else if (a === 'init-card') {
-                    host.toast.info('正在扫描角色卡…');
-                    engine.initializeCard().then(res => {
+                    const force = Boolean(engine.isInitialized && engine.isInitialized());
+                    host.toast.info(force ? '正在重新扫描角色卡…' : '正在扫描角色卡…');
+                    engine.initializeCard({ force }).then(res => {
                         if (res && res.ok && res.added) host.toast.success(`已生成论坛「${res.forumName || ''}」，新增 ${res.added} 条以往帖子`);
                         else if (res && res.ok && res.skipped) host.toast.info('这张卡已经扫描过了');
                         else if (res && res.ok) host.toast.info('扫描完成，但没生成出新帖子');
@@ -290,6 +341,18 @@ export function mountUi(host, engine) {
                 else if (a === 'reset-identity') { engine.resetIdentity(); host.toast.info('已重置，下次发帖会重新自拟网名'); render(); }
                 else if (a === 'scan') { const n = engine.scanChat(); host.toast.info(`扫描完成，新增 ${n} 条帖子`); render(); }
                 else if (a === 'clear' && confirm('清空这张角色卡的论坛数据？')) { engine.clearCard(); view = 'feed'; render(); }
+                else if (a === 'fetch-models') {
+                    host.toast.info('正在获取模型列表…');
+                    engine.fetchModels().then(r => {
+                        if (r && r.ok) {
+                            apiModels = Array.isArray(r.models) ? r.models : [];
+                            host.toast.success(`获取到 ${apiModels.length} 个模型`);
+                            render();
+                        } else {
+                            host.toast.error('获取模型失败：' + ((r && r.error) || ''));
+                        }
+                    });
+                }
                 else if (a === 'test-api') {
                     host.toast.info('正在测试论坛专用 API…');
                     engine.testApi().then(r => {
@@ -313,7 +376,10 @@ export function mountUi(host, engine) {
                         timeoutSec: Number.isFinite(Number(na.timeoutSec)) ? Number(na.timeoutSec) : 180,
                     } });
                     host.toast.success('已导入 NPC Life 的接口配置');
-                    render();
+                    engine.fetchModels().then(r => {
+                        if (r && r.ok && Array.isArray(r.models)) { apiModels = r.models; render(); }
+                        else render();
+                    });
                 }
                 return;
             }

@@ -197,8 +197,12 @@ export function createHostAdapter() {
         readNpcLifeApi() {
             const st = getST();
             try {
-                const s = st?.extensionSettings?.['npc_life_v4'];
-                if (!s) return null;
+                let s = null;
+                try { s = st?.extensionSettings?.['npc_life_v4']?.['npclife_v4_settings']; } catch (e) {}
+                if (!s) {
+                    try { const raw = localStorage.getItem('npclife_v4_settings'); if (raw) s = JSON.parse(raw); } catch (e) {}
+                }
+                if (!s || typeof s !== 'object') return null;
                 let api = s.api;
                 if (s.activeApiProfileId && Array.isArray(s.apiProfiles)) {
                     const p = s.apiProfiles.find(x => x.id === s.activeApiProfileId);
