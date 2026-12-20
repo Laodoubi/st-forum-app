@@ -1,29 +1,9 @@
-// NPC 论坛 · Forum App
-// 自包含入口：只依赖 SillyTavern.getContext()、jQuery、toastr（兼容 ST 1.12+ / 1.13.x）
-
-const $ = window.jQuery;
-const toastr = window.toastr;
+// NPC 论坛 · Forum App —— 纯原生 DOM 版本（不依赖 jQuery / toastr）
 const PREFIX = 'st_forum_';
-
-// —— 调试横幅：脚本没正常启动时能在屏幕上看到原因 ——
-function dbg(msg, err) {
-    try {
-        if (!document.body) { setTimeout(() => dbg(msg, err), 200); return; }
-        let el = document.getElementById('st-forum-debug');
-        if (!el) {
-            el = document.createElement('div');
-            el.id = 'st-forum-debug';
-            el.style.cssText = 'position:fixed;left:8px;top:70px;z-index:2147483647;background:#b00020;color:#fff;padding:6px 10px;font:12px/1.4 monospace;border-radius:6px;max-width:80vw;white-space:pre-wrap;word-break:break-all;';
-            document.body.appendChild(el);
-        }
-        el.textContent = '[ForumApp] ' + msg + (err ? (' | ' + (err.stack || err.message || err)) : '');
-    } catch (e) {}
-}
 
 function getCtx() {
     try { return globalThis.SillyTavern?.getContext?.() || null; } catch (e) { return null; }
 }
-
 function getAppName() {
     return localStorage.getItem(PREFIX + 'appname') || '妈妈论坛';
 }
@@ -31,7 +11,6 @@ function getChatId() {
     const ctx = getCtx();
     return (ctx && ctx.chatId) || 'default';
 }
-
 function getData() {
     try { return JSON.parse(localStorage.getItem(PREFIX + getChatId())) || { posts: [] }; }
     catch (e) { return { posts: [] }; }
@@ -39,7 +18,6 @@ function getData() {
 function saveData(d) {
     try { localStorage.setItem(PREFIX + getChatId(), JSON.stringify(d)); } catch (e) {}
 }
-
 function hashStr(s) {
     let h = 2166136261;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -64,6 +42,10 @@ function formatTime(ts) {
     if (d < 30) return d + ' 天前';
     return new Date(ts).toLocaleDateString();
 }
+function toast(msg, type) {
+    const t = window.toastr;
+    if (t && typeof t[type || 'info'] === 'function') t[type || 'info'](msg);
+}
 
 function extractPosts(text) {
     const out = [];
@@ -74,7 +56,6 @@ function extractPosts(text) {
     }
     return out;
 }
-
 function addPost(data) {
     const d = getData();
     const post = {
@@ -94,6 +75,7 @@ function addPost(data) {
     return post;
 }
 
+let els = null;
 let view = 'feed';
 let currentPostId = null;
 
@@ -117,14 +99,12 @@ function renderCard(p) {
       <div class="st-forum-card-stats">💬 ${p.comments.length}　↻ ${statForwards(p)}　❤ ${statLikes(p)}</div>
     </div>`;
 }
-
 function renderComment(c) {
     const replies = (c.replies || []).map(r =>
         `<div class="st-forum-reply"><span class="st-forum-reply-name">${escapeHtml(r.author)}</span>：${escapeHtml(r.content)}</div>`
     ).join('');
     return `<div class="st-forum-comment"><span class="st-forum-comment-name">${escapeHtml(c.author)}</span>：${escapeHtml(c.content)}${replies}</div>`;
 }
-
 function renderDetail(p) {
     const media = (p.media || []).map(m => `<div class="st-forum-media">╒═════\n${escapeHtml(m)}\n╘═════</div>`).join('');
     const comments = (p.comments || []).map(renderComment).join('');
@@ -146,53 +126,15 @@ function renderDetail(p) {
     </div>`;
 }
 
-function showFeed() {
-    view = 'feed'; currentPostId = null;
-    $('#st-forum-back').hide();
-    const d = getData(), c = $('#st-forum-content');
-    if (!d.posts.length) {
-        c.html('<div class="st-forum-empty">还没有帖子。<br>点下方「让 NPC 发帖」，或让角色输出 ```forum … ``` 代码块即可。</div>');
-        return;
-    }
-    c.html(d.posts.map(renderCard).join(''));
-    c.find('.st-forum-card').on('click', function () { showPost($(this).data('id')); });
-}
-
-function showPost(id) {
-    const p = getData().posts.find(x => x.id === id);
-    if (!p) return showFeed();
-    view = 'post'; currentPostId = id;
-    $('#st-forum-back').show();
-    $('#st-forum-content').html(renderDetail(p));
-    $('#st-forum-content').scrollTop(0);
-}
-
-function showPanel() { $('#st-forum-root').addClass('open'); }
-function hidePanel() { $('#st-forum-root').removeClass('open'); }
-
-function refresh() {
-    if (view === 'post' && currentPostId) {
-        const p = getData().posts.find(x => x.id === currentPostId);
-        if (p) { $('#st-forum-content').html(renderDetail(p)); return; }
-    }
-    if ($('#st-forum-root').length) showFeed();
-}
-
-function buildFloatBtn() {
-    if ($('#st-forum-fab').length) return;
-    $('body').append('<button id="st-forum-fab" title="论坛">🧵</button>');
-    $('#st-forum-fab').on('click', () => { buildUI(); showFeed(); showPanel(); });
-}
-
-function buildUI() {
-    if ($('#st-forum-root').length) return;
-    const appName = getAppName();
-    $('body').append(`
-<div id="st-forum-root">
+function ensureUI() {
+    if (els) return els;
+    const root = document.createElement('div');
+    root.id = 'st-forum-root';
+    root.innerHTML = `
   <div class="st-forum-app">
     <header class="st-forum-header">
       <button id="st-forum-back" style="display:none">‹</button>
-      <div class="st-forum-title">${escapeHtml(appName)}</div>
+      <div class="st-forum-title">${escapeHtml(getAppName())}</div>
       <button id="st-forum-close">×</button>
     </header>
     <div id="st-forum-content"></div>
@@ -200,15 +142,65 @@ function buildUI() {
       <button id="st-forum-post-btn">＋ 让 NPC 发帖</button>
       <button id="st-forum-clear-btn">清空</button>
     </footer>
-  </div>
-</div>`);
-
-    $('#st-forum-close').on('click', hidePanel);
-    $('#st-forum-back').on('click', showFeed);
-    $('#st-forum-clear-btn').on('click', () => {
+  </div>`;
+    document.body.appendChild(root);
+    els = {
+        root,
+        content: root.querySelector('#st-forum-content'),
+        back: root.querySelector('#st-forum-back'),
+    };
+    root.querySelector('#st-forum-close').addEventListener('click', () => root.classList.remove('open'));
+    els.back.addEventListener('click', showFeed);
+    root.querySelector('#st-forum-clear-btn').addEventListener('click', () => {
         if (confirm('清空本聊天下的所有帖子？')) { saveData({ posts: [] }); showFeed(); }
     });
-    $('#st-forum-post-btn').on('click', requestPost);
+    root.querySelector('#st-forum-post-btn').addEventListener('click', requestPost);
+    els.content.addEventListener('click', (e) => {
+        const card = e.target.closest('.st-forum-card');
+        if (card) showPost(card.getAttribute('data-id'));
+    });
+    return els;
+}
+
+function showFeed() {
+    ensureUI();
+    view = 'feed'; currentPostId = null;
+    els.back.style.display = 'none';
+    const d = getData();
+    if (!d.posts.length) {
+        els.content.innerHTML = '<div class="st-forum-empty">还没有帖子。<br>点下方「让 NPC 发帖」，或让角色输出 ```forum … ``` 代码块即可。</div>';
+        return;
+    }
+    els.content.innerHTML = d.posts.map(renderCard).join('');
+}
+
+function showPost(id) {
+    ensureUI();
+    const p = getData().posts.find(x => x.id === id);
+    if (!p) return showFeed();
+    view = 'post'; currentPostId = id;
+    els.back.style.display = '';
+    els.content.innerHTML = renderDetail(p);
+    els.content.scrollTop = 0;
+}
+
+function refresh() {
+    if (!els) return;
+    if (view === 'post' && currentPostId) {
+        const p = getData().posts.find(x => x.id === currentPostId);
+        if (p) { els.content.innerHTML = renderDetail(p); return; }
+    }
+    showFeed();
+}
+
+function buildFloatBtn() {
+    if (document.getElementById('st-forum-fab')) return;
+    const btn = document.createElement('button');
+    btn.id = 'st-forum-fab';
+    btn.title = '论坛';
+    btn.textContent = '🧵';
+    btn.addEventListener('click', () => { ensureUI(); showFeed(); els.root.classList.add('open'); });
+    document.body.appendChild(btn);
 }
 
 async function requestPost() {
@@ -223,78 +215,77 @@ async function requestPost() {
 
     const gqp = ctx && ctx.generateQuietPrompt;
     if (typeof gqp === 'function') {
-        toastr?.info?.('📱 正在生成帖子…');
+        toast('📱 正在生成帖子…', 'info');
         try {
             const reply = await gqp({ quietPrompt: inst });
             const posts = extractPosts(reply || '');
             if (posts.length) {
                 posts.forEach(addPost);
-                if ($('#st-forum-root').length) showFeed();
-                toastr?.success?.('📱 新帖子已发布到论坛');
+                if (els) showFeed();
+                toast('📱 新帖子已发布到论坛', 'success');
             } else {
-                toastr?.warning?.('没能解析出帖子，请让角色手动输出 ```forum 代码块。');
+                toast('没能解析出帖子，请让角色手动输出 ```forum 代码块。', 'warning');
             }
         } catch (e) {
-            toastr?.error?.('生成失败：' + (e?.message || e));
+            console.error('[ForumApp] 生成失败', e);
+            toast('生成失败：' + (e?.message || e), 'error');
         }
         return;
     }
-
-    const ta = $('#send_textarea');
-    if (ta.length) {
-        ta.val(inst).trigger('input');
-        setTimeout(() => $('#send_but').trigger('click'), 50);
+    const ta = document.getElementById('send_textarea');
+    if (ta) {
+        ta.value = inst;
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        setTimeout(() => document.getElementById('send_but')?.click(), 50);
     } else {
-        toastr?.error?.('未找到输入框。');
+        toast('未找到输入框。', 'error');
     }
 }
 
-// ---- 抓取消息里的 ```forum 块 ----
 const processedSignatures = new WeakMap();
-
 function addPostsFromMessage(msg, idx) {
     const sig = `${idx}|${msg.swipe_id ?? 0}|${hashStr(String(msg.mes || ''))}`;
-    if (processedSignatures.get(msg) === sig) return false;
+    if (processedSignatures.get(msg) === sig) return;
     const posts = extractPosts(msg.mes || '');
-    if (!posts.length) return false;
+    if (!posts.length) return;
     processedSignatures.set(msg, sig);
     posts.forEach(addPost);
-    if ($('#st-forum-root').length) refresh();
-    toastr?.info?.('📱 新帖子已发布到论坛');
-    return true;
+    if (els) refresh();
+    toast('📱 新帖子已发布到论坛', 'info');
 }
-
 function cleanupRendered(idx) {
-    const $msg = $(`#chat .mes[mesid="${idx}"]`);
-    const $root = $msg.length ? $msg : $('#chat .mes').last();
-    $root.find('pre').each(function () {
-        const t = ($(this).find('code').text() || $(this).text() || '');
+    let msg = document.querySelector(`#chat .mes[mesid="${idx}"]`);
+    if (!msg) {
+        const all = document.querySelectorAll('#chat .mes');
+        msg = all[all.length - 1];
+    }
+    if (!msg) return;
+    msg.querySelectorAll('pre').forEach((pre) => {
+        const t = (pre.querySelector('code')?.textContent || pre.textContent || '');
         if (t.includes('"author"') && t.includes('"body"')) {
-            $(this).replaceWith('<div class="st-forum-sync">📱 已同步发布到「' + escapeHtml(getAppName()) + '」论坛</div>');
+            const d = document.createElement('div');
+            d.className = 'st-forum-sync';
+            d.textContent = '📱 已同步发布到「' + getAppName() + '」论坛';
+            pre.replaceWith(d);
         }
     });
 }
-
 function resolveIdx(messageId, ctx) {
     const chat = ctx && ctx.chat;
     if (!chat || !chat.length) return -1;
     if (typeof messageId === 'number' && chat[messageId]) return messageId;
     return chat.length - 1;
 }
-
 function onMessageReceived(messageId) {
     const ctx = getCtx(); if (!ctx) return;
-    const idx = resolveIdx(messageId, ctx);
-    if (idx < 0) return;
+    const idx = resolveIdx(messageId, ctx); if (idx < 0) return;
     const msg = ctx.chat[idx];
     if (!msg || msg.is_user) return;
     addPostsFromMessage(msg, idx);
 }
-
 function onCharacterRendered(messageId) {
     const ctx = getCtx(); if (!ctx) return;
-    const idx = resolveIdx(messageId, ctx);
-    if (idx < 0) return;
+    const idx = resolveIdx(messageId, ctx); if (idx < 0) return;
     const msg = ctx.chat[idx];
     if (!msg || msg.is_user) return;
     addPostsFromMessage(msg, idx);
@@ -302,37 +293,22 @@ function onCharacterRendered(messageId) {
 }
 
 let started = false;
-let stModule = null;
-
-async function getEventSource(ctx) {
-    if (ctx && ctx.eventSource) return ctx.eventSource;
-    for (const p of ['../../../../script.js', '../../../script.js', '../../script.js']) {
-        try {
-            const m = await import(p);
-            if (m && m.eventSource) { stModule = m; return m.eventSource; }
-        } catch (e) {}
-    }
-    return null;
-}
-
-async function init() {
+function init() {
     if (started) return;
     const ctx = getCtx();
-    const ev = await getEventSource(ctx);
-    if (!ev) {
-        dbg('等待 SillyTavern… ctx=' + !!ctx + ' eventSource=' + !!ev);
-        setTimeout(init, 400);
+    if (!ctx || !ctx.eventSource) { setTimeout(init, 400); return; }
+    started = true;
+    try {
+        buildFloatBtn();
+    } catch (e) {
+        console.error('[ForumApp] build button failed', e);
         return;
     }
-    started = true;
-    try { buildFloatBtn(); dbg('按钮已创建'); } catch (e) { dbg('buildFloatBtn 失败', e); console.error('[ForumApp] build button failed', e); }
-    const types = (stModule && stModule.event_types) || (ctx && ctx.event_types) || {};
-    const EV_RECV = types.MESSAGE_RECEIVED || 'message_received';
-    const EV_REND = types.CHARACTER_MESSAGE_RENDERED || 'character_message_rendered';
-    ev.on(EV_RECV, onMessageReceived);
-    ev.on(EV_REND, onCharacterRendered);
-    dbg('ready (eventSource=' + (ctx && ctx.eventSource ? 'ctx' : 'import') + ')');
-    setTimeout(() => { const el = document.getElementById('st-forum-debug'); if (el) el.remove(); }, 8000);
+    const types = ctx.event_types || ctx.eventTypes || {};
+    const evRecv = types.MESSAGE_RECEIVED || 'message_received';
+    const evRend = types.CHARACTER_MESSAGE_RENDERED || 'character_message_rendered';
+    ctx.eventSource.on(evRecv, onMessageReceived);
+    ctx.eventSource.on(evRend, onCharacterRendered);
     console.log('[ForumApp] ready');
 }
 
