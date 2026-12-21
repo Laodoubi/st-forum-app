@@ -123,10 +123,13 @@ export function mountUi(host, engine) {
             <div class="nf-profile-label">人物关系</div>
             ${prof.summary ? `<div class="nf-profile-summary">${escapeHtml(prof.summary)}</div>` : ''}
             ${people.length ? people.map(p => `<div class="nf-person">
-                <div class="nf-person-alias">${escapeHtml(p.alias || '—')}</div>
+                <div class="nf-person-alias">${escapeHtml(p.name || p.alias || '—')}</div>
                 <div class="nf-person-body">
-                  <div class="nf-person-id">${escapeHtml(p.identity || '')}</div>
+                  <div class="nf-person-id">${escapeHtml(p.identity || '')}${p.isMain ? ' · 主要角色' : ''}</div>
+                  ${p.alias && p.name ? `<div class="nf-person-id">匿名称呼：${escapeHtml(p.alias)}</div>` : ''}
                   <div class="nf-person-rel">${escapeHtml(p.relation || '')}</div>
+                  ${p.data ? `<div class="nf-person-rel nf-person-data">${escapeHtml(p.data)}</div>` : ''}
+                  ${p.penName ? `<div class="nf-person-id">论坛网名：${escapeHtml(p.penName)} ${escapeHtml(p.handle || '')}</div>` : ''}
                 </div>
               </div>`).join('') : '<div class="nf-empty">还没有扫描角色卡。<br>点上方「扫描角色卡」，会根据卡面生成论坛名、人物关系和以往帖子。</div>'}
             <div class="nf-set-tip">扫描会读取角色卡（以及酒馆助手绑定的世界书）并调用论坛专用 API；点「重新扫描」可更新档案。</div>

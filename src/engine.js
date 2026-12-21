@@ -146,26 +146,32 @@ function buildScanSystemPrompt() {
     return [
         '你是匿名论坛的策划。阅读下面这位角色的卡面资料，提炼用于匿名论坛的设定。',
         '只输出一个合法 JSON 对象（可放在 ```json 代码块里），不要输出其他解释性文字。字段名必须与下面完全一致：',
-        '{"forumName":"论坛名称","mainPenName":"主角色在论坛的匿名网名","mainHandle":"@主角色ID","summary":"人物关系与当前局势简述","people":[{"alias":"匿名化称呼","identity":"身份","relation":"与核心角色的关系"}]}',
+        '{"forumName":"论坛名称","mainPenName":"主角色在论坛的匿名网名","mainHandle":"@主角色ID","summary":"人物关系与当前局势（可用真实姓名）","people":[{"name":"角色真实姓名","alias":"匿名称呼","identity":"身份","relation":"与其他角色的关系","data":"关键设定/数据/外貌性格要点","penName":"该角色在论坛的匿名网名","handle":"@该角色ID","isMain":true}]}',
         '要求：',
-        '- forumName：2-6 个字，像一个匿名论坛的名字，氛围贴合卡面，不得包含角色真名、称号、地名、官职；',
-        '- mainPenName：3-8 字，匿名但有个性的网名，同样不得含真名/称号；mainHandle 以 @ 开头；',
-        '- summary：至少 80 字，概括卡里最主要的人物关系（例如：谁是母亲/儿子/丈夫/姐妹/丫鬟/仇敌），以及当前局势，供之后写论坛帖时参考（内部参考）；',
-        '- people：必须列出至少 3 个关键人物（最多 8 个），每项都必须有 alias、identity、relation 三个字段；alias 用匿名化称呼（如“长子”“小丫鬟”“对家夫人”），identity 写身份，relation 写关系；',
+        '- forumName：2-6 个字，匿名论坛的名字，氛围贴合卡面，不得包含角色真名、称号、地名、官职；',
+        '- mainPenName：3-8 字，主角色的匿名网名，不得含真名/称号；mainHandle 以 @ 开头；',
+        '- summary：至少 80 字，概括卡里主要人物关系与当前局势（可用真实人名，这份档案是给玩家看的上帝视角资料）；',
+        '- people：列出 3-8 个关键人物，必须包含角色卡的主角色（其 isMain 为 true），其他主要角色也可设为 true；每项包含：name（真实姓名/称呼）、alias（匿名化称呼）、identity（身份）、relation（关系）、data（30-120 字关键数据：外貌性格/身份地位/关系要点等）、penName（该角色在论坛的匿名网名，3-8 字，不得含真名/称号，各人网名不能重复）、handle（以 @ 开头的ID）、isMain（是否主要角色）；',
+        '- 所有 penName 必须各不相同，也不得等于角色真名或包含真名；',
         '- 必须输出合法 JSON（双引号、无注释、无尾逗号）。',
     ].join('\n');
 }
 
 function buildSeedSystemPrompt(forumName, profile, mainPenName) {
+    const mains = (profile.people || []).filter(p => p && p.penName);
+    const mainList = mains.length
+        ? mains.map(p => `- ${p.name || p.alias || '?'}（论坛网名「${p.penName}」，${p.handle || ''}）`).join('\n')
+        : `- 主角色（论坛网名「${mainPenName}」）`;
     return [
         `你是匿名论坛「${forumName}」的内容生成器。请根据人物档案，生成 5 条“论坛以往的帖子”（时间设定在最近剧情发生之前），供以后与剧情新帖做对比。`,
         profileBlock(profile),
+        `【可发帖的主要角色】\n${mainList}`,
         `要求：`,
-        `- 5 条帖子中：至少 2 条由主要角色发布，author 字段必须原样写「${mainPenName}」；其余 2-3 条由其他匿名网友发布（可以像知情人、同好或纯路人），风格各异；`,
+        `- 5 条帖子中：至少 3 条由上面的主要角色发布（author 必须原样写对应网名；如果名单里有多个角色，至少让其中 2 个角色各发 1 条）；其余 2 条由其他匿名网友发布；`,
         `- 每条帖子必须包含：author（网名）、handle（@ID）、title（标题）、body（正文，2-4段，段间用\\n）、media（数组，可为空）、comments（数组，3-5 条）；`,
         `- 每条评论必须是对象：{"author":"评论者网名","content":"评论内容","replies":[{"author":"回复者网名","content":"回复内容"}]}，content 不能为空；`,
         `- 所有网名要有辨识度，不同人不同网名，不得重名；`,
-        `- 严禁出现任何真实姓名、称号、官职、门派、具体地名；用“我/孩子/那孩子/家里那位”等模糊称呼；`,
+        `- 帖子的正文与评论里严禁出现任何真实姓名、称号、官职、门派、具体地名；用“我/孩子/那孩子/家里那位”等模糊称呼；`,
         `- 评论中不要出现“苦主”“同好”“路人”等身份标签字样；`,
         `- 只输出一个 \`\`\`forum 代码块，内容为 JSON：{"posts":[ {...}, {...}, {...}, {...}, {...} ]}。`,
     ].join('\n');
@@ -427,28 +433,63 @@ export function createForumEngine(host) {
                 : Array.isArray(scanObj.characters) ? scanObj.characters
                 : Array.isArray(scanObj.members) ? scanObj.members : [];
             let people = peopleRaw.filter(x => x && typeof x === 'object').map(x => ({
-                alias: String(pick(x, ['alias', 'name', '称呼']) || '').trim(),
+                name: String(pick(x, ['name', 'realName', 'fullName', '姓名', '名字']) || '').trim(),
+                alias: String(pick(x, ['alias', '称呼', 'nickname']) || '').trim(),
                 identity: String(pick(x, ['identity', 'role', '身份']) || '').trim(),
                 relation: String(pick(x, ['relation', 'relationship', '关系', 'desc', 'description']) || '').trim(),
-            })).filter(x => x.alias || x.identity || x.relation).slice(0, 8);
+                data: String(pick(x, ['data', 'notes', 'info', 'details', '设定', 'description']) || '').trim().slice(0, 300),
+                penName: String(pick(x, ['penName', 'pen_name', '网名', 'forumName']) || '').trim(),
+                handle: String(pick(x, ['handle', 'id', 'userId']) || '').trim(),
+                isMain: Boolean(x.isMain || x.is_main || x.main),
+            })).filter(x => x.name || x.alias || x.penName).slice(0, 8);
 
             if (!summary && !people.length && !forumNameRaw) return { ok: false, reason: 'scan-parse' };
+
+            // 给每个角色补齐唯一的匿名网名与 @ID
+            const usedPen = new Set();
+            const usedHandle = new Set();
+            people.forEach((p, i) => {
+                const realNames = [p.name, p.alias].filter(Boolean);
+                let pen = p.penName;
+                if (!pen || pen.length > 16 || realNames.some(n => leaksName(pen, n)) || leaksName(pen, info.name) || leaksName(pen, userName) || usedPen.has(pen)) {
+                    const h = hashStr((p.name || p.alias || '') + '|' + i);
+                    let cand = NICK_POOL[h % NICK_POOL.length];
+                    let k = 0;
+                    while (usedPen.has(cand) && k < NICK_POOL.length) { cand = NICK_POOL[(h + k + 1) % NICK_POOL.length]; k++; }
+                    pen = cand;
+                }
+                usedPen.add(pen);
+                p.penName = pen;
+                if (!p.handle || usedHandle.has(p.handle)) {
+                    const h2 = hashStr(pen + '|' + (p.name || p.alias || i));
+                    let hd = '@anon' + String(h2 % 100000).padStart(5, '0');
+                    let k = 0;
+                    while (usedHandle.has(hd)) { hd = '@anon' + String((h2 + k + 1) % 100000).padStart(5, '0'); k++; }
+                    p.handle = hd;
+                }
+                usedHandle.add(p.handle);
+            });
 
             let forumName = forumNameRaw;
             if (!forumName || forumName.length > 16 || leaksName(forumName, info.name) || leaksName(forumName, userName)) {
                 forumName = settings.appName || DEFAULT_APP_NAME;
             }
-            let mainPenName = penRaw;
+
+            const normStr = (s) => String(s || '').trim().toLowerCase();
+            let primary = people.find(p => normStr(p.name) === normStr(info.name));
+            if (!primary) primary = people.find(p => p.isMain);
+            if (!primary && people.length) primary = people[0];
+            if (primary && !people.some(p => p.isMain)) primary.isMain = true;
+
+            let mainPenName = primary ? primary.penName : penRaw;
+            let mainHandle = primary ? primary.handle : handleRaw;
             if (!mainPenName || mainPenName.length > 16 || leaksName(mainPenName, info.name) || leaksName(mainPenName, userName)) {
                 mainPenName = (state.identity && state.identity.nickname) || fallbackIdentity(cardKey).nickname;
             }
-            let mainHandle = handleRaw;
             if (!mainHandle) mainHandle = '@anon' + String(hashStr(mainPenName) % 100000).padStart(5, '0');
 
             const profile = { forumName, summary, people, initialized: true };
-            if (!state.identity.nickname) {
-                state.identity = { nickname: mainPenName, handle: mainHandle };
-            }
+            state.identity = { nickname: mainPenName, handle: mainHandle };
 
             const hadProfile = Boolean(state.profile && ((Array.isArray(state.profile.people) && state.profile.people.length) || state.profile.summary));
             let seedPosts = [];
@@ -463,13 +504,15 @@ export function createForumEngine(host) {
 
             state.profile = profile;
             let added = 0;
-            const ident = state.identity;
             const norm = (s) => String(s || '').trim().toLowerCase();
             for (const p of seedPosts) {
                 if (!p || typeof p !== 'object') continue;
-                const pa = norm(pick(p, ['author', 'name', 'nickname', 'user']));
-                const isMain = Boolean(pa && (pa === norm(mainPenName) || pa === norm(ident.nickname)));
-                if (isMain) { p.author = ident.nickname; p.handle = ident.handle; }
+                const pa = String(pick(p, ['author', 'name', 'nickname', 'user']) || '').trim();
+                const person = people.find(x => norm(x.penName) === norm(pa) || norm(x.name) === norm(pa) || norm(x.alias) === norm(pa));
+                if (person) {
+                    p.author = person.penName;
+                    if (person.handle) p.handle = person.handle;
+                }
                 sanitizeStrings(p, info.name, userName);
                 if (addPost(p)) added++;
             }
@@ -494,13 +537,21 @@ export function createForumEngine(host) {
         try {
             const appName = getForumName();
             const userName = host.chat.getUserName ? host.chat.getUserName() : '';
-            const hasIdent = Boolean(state.identity && state.identity.nickname);
-            const sys = buildSystemPrompt(hasIdent ? state.identity : null, appName, description || info.description || '', state.profile);
+            const norm = (s) => String(s || '').trim().toLowerCase();
+            const people = (state.profile && Array.isArray(state.profile.people)) ? state.profile.people : [];
+            const cn = norm(char);
+            let person = people.find(p => norm(p.name) === cn || norm(p.alias) === cn || norm(p.penName) === cn) || null;
+            if (!person) person = people.find(p => norm(p.name) === norm(info.name)) || people.find(p => p.isMain) || null;
+            let ident = person && person.penName
+                ? { nickname: person.penName, handle: person.handle || (state.identity && state.identity.handle) || '@anon' }
+                : (state.identity && state.identity.nickname ? state.identity : null);
+            const hasIdent = Boolean(ident);
+            const sys = buildSystemPrompt(hasIdent ? ident : null, appName, description || info.description || '', state.profile);
             const user = [
                 '【最近发生的事件（仅供理解，绝不可写出其中的真名/身份）】',
                 eventText ? cleanInputText(eventText) : '（刚有一段互动，但事件内容暂缺）',
                 '',
-                `请以匿名贴主的身份写一条论坛帖子${hasIdent ? `（网名「${state.identity.nickname}」）` : ''}，按要求只输出 \`\`\`forum 代码块。`,
+                `请以匿名贴主${hasIdent ? `「${ident.nickname}」` : ''}的身份写一条论坛帖子，按要求只输出 \`\`\`forum 代码块。`,
             ].join('\n');
             const messages = [
                 { role: 'system', content: sys },
@@ -510,7 +561,6 @@ export function createForumEngine(host) {
             const timeoutMs = Math.max(15, Number(api.timeoutSec) || 180) * 1000;
             const reply = await callForumApi(host, api, messages, { maxTokens, timeoutMs });
             const posts = extractForumPosts(reply || '');
-            let ident = state.identity;
             if (!hasIdent) {
                 const cand = posts[0] || {};
                 const nick = String(cand.author || '').trim();

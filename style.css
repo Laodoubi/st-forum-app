@@ -375,15 +375,19 @@
 }
 .nf-person-alias {
   flex: 0 0 auto;
-  min-width: 56px;
+  min-width: 64px;
+  max-width: 110px;
   text-align: center;
   font-size: 13px;
   font-weight: 700;
+  line-height: 1.4;
   color: #ff8fb1;
   background: #2a2438;
   border-radius: 8px;
   padding: 4px 8px;
+  word-break: break-all;
 }
+.nf-person-data { color: #b9b9c8; font-size: 13px; }
 .nf-person-body { flex: 1; min-width: 0; }
 .nf-person-id { font-size: 12px; color: #8b8ba0; line-height: 1.4; }
 .nf-person-rel { font-size: 13px; color: #d6d6e2; line-height: 1.6; margin-top: 2px; }
