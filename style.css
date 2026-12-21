@@ -237,6 +237,28 @@
   word-break: break-word;
 }
 .nf-comment-name { color: #ff8fb1; font-weight: 600; }
+.nf-comment-line { line-height: 1.6; }
+.nf-reply-btn {
+  background: none;
+  border: none;
+  color: #a58bff;
+  font-size: 12px;
+  padding: 0 4px;
+  margin-left: 4px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.nf-reply-btn:hover { color: #d0bfff; }
+.nf-reply-hint {
+  font-size: 12px;
+  color: #ffb3c7;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  background: #241c2c;
+  border-radius: 6px;
+}
+.nf-reply-hint button { background: none; border: none; color: #9aa0b4; font-size: 12px; cursor: pointer; margin-left: 6px; }
+.nf-reply .nf-reply-btn { font-size: 11px; }
 .nf-reply {
   margin-top: 6px;
   padding-left: 10px;

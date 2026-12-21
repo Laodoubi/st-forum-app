@@ -7,6 +7,7 @@ export function mountUi(host, engine) {
     let root = null, orb = null, overlay = null, bodyEl = null, footerEl = null, titleEl = null, backBtn = null;
     let view = 'feed';
     let currentPostId = null;
+    let replyTarget = null;
     let isOpen = false;
     let apiModels = [];
 
@@ -30,18 +31,22 @@ export function mountUi(host, engine) {
         </div>`;
     }
 
-    function renderComment(c) {
-        const replies = (c.replies || []).map(r =>
-            `<div class="nf-reply"><span class="nf-reply-name">${escapeHtml(r.author)}</span>：${escapeHtml(r.content)}</div>`
-        ).join('');
-        return `<div class="nf-comment"><span class="nf-comment-name">${escapeHtml(c.author)}</span>：${escapeHtml(c.content)}${replies}</div>`;
+    function renderComment(c, ci) {
+        const replies = (c.replies || []).map((r, ri) => {
+            const to = r.replyTo ? `回复 @${escapeHtml(r.replyTo)}：` : '';
+            return `<div class="nf-reply" data-ci="${ci}" data-ri="${ri}"><span class="nf-reply-name">${escapeHtml(r.author)}</span>：${to}${escapeHtml(r.content)}<button type="button" class="nf-reply-btn" data-ci="${ci}" data-ri="${ri}" data-author="${escapeHtml(r.author)}">回复</button></div>`;
+        }).join('');
+        return `<div class="nf-comment" data-ci="${ci}"><div class="nf-comment-line"><span class="nf-comment-name">${escapeHtml(c.author)}</span>：${escapeHtml(c.content)}<button type="button" class="nf-reply-btn" data-ci="${ci}" data-author="${escapeHtml(c.author)}">回复</button></div>${replies}</div>`;
     }
 
     function renderPostDetail(p) {
         const acc = engine.getSettings().userAccount || {};
-        const accName = acc.nickname && acc.nickname.trim() ? acc.nickname.trim() : '未设置昵称（请先点右上角 👤）';
+        const accName = acc.nickname && acc.nickname.trim() ? acc.nickname.trim() : '未设置昵称（请先点顶栏「账号」）';
         const media = (p.media || []).map(m => `<div class="nf-media">${escapeHtml(m)}</div>`).join('');
-        const comments = (p.comments || []).map(renderComment).join('');
+        const comments = (p.comments || []).map((c, i) => renderComment(c, i)).join('');
+        const replyHint = replyTarget && replyTarget.author
+            ? `<div id="nf-reply-hint" class="nf-reply-hint">正在回复 @${escapeHtml(replyTarget.author)} <button type="button" id="nf-reply-cancel">取消</button></div>`
+            : '<div id="nf-reply-hint" class="nf-reply-hint nf-hidden"></div>';
         return `<div class="nf-post">
           <div class="nf-head">
             <span class="nf-avatar">${escapeHtml(String(p.author || '?').slice(0, 1))}</span>
@@ -59,10 +64,19 @@ export function mountUi(host, engine) {
           ${comments || '<div class="nf-empty">暂无评论</div>'}
           <div class="nf-comment-form">
             <div class="nf-comment-as">以「${escapeHtml(accName)}」身份留言</div>
+            ${replyHint}
             <textarea id="nf-comment-text" rows="2" placeholder="写评论…（发出后贴主/网友会回复）"></textarea>
             <button type="button" id="nf-comment-submit">发表评论</button>
           </div>
         </div>`;
+    }
+
+    function showReplyResult(res) {
+        if (res && res.ok) host.toast.info(`有 ${res.added} 条新回复`);
+        else if (res && res.reason === 'busy') host.toast.warn('正在生成中，稍等再试');
+        else if (res && res.reason === 'no-api') host.toast.warn('未配置论坛专用 API');
+        else if (res && res.reason === 'parse') host.toast.warn('回复生成失败（无法解析返回）');
+        else if (res && res.reason === 'error') host.toast.warn('回复生成失败：' + (res.error || ''));
     }
 
     function renderFeed() {
@@ -308,23 +322,50 @@ export function mountUi(host, engine) {
         root.querySelector('#nf-post-btn').addEventListener('click', onPostClick);
         root.querySelector('#nf-scan-btn').addEventListener('click', () => { const n = engine.scanChat(); host.toast.info(`扫描完成，新增 ${n} 条帖子`); view = 'feed'; render(); });
         bodyEl.addEventListener('click', (e) => {
+            if (e.target.closest('#nf-reply-cancel')) {
+                replyTarget = null;
+                const hint = bodyEl.querySelector('#nf-reply-hint');
+                if (hint) { hint.classList.add('nf-hidden'); hint.innerHTML = ''; }
+                return;
+            }
+            const replyBtn = e.target.closest('.nf-reply-btn');
+            if (replyBtn) {
+                e.stopPropagation();
+                const ci = Number(replyBtn.getAttribute('data-ci'));
+                const riRaw = replyBtn.getAttribute('data-ri');
+                const author = replyBtn.getAttribute('data-author') || '网友';
+                replyTarget = { ci, ri: riRaw == null || riRaw === '' ? null : Number(riRaw), author };
+                const hint = bodyEl.querySelector('#nf-reply-hint');
+                if (hint) {
+                    hint.classList.remove('nf-hidden');
+                    hint.innerHTML = `正在回复 @${escapeHtml(author)} <button type="button" id="nf-reply-cancel">取消</button>`;
+                }
+                const ta = bodyEl.querySelector('#nf-comment-text');
+                if (ta) ta.focus();
+                return;
+            }
             const submit = e.target.closest('#nf-comment-submit');
             if (submit) {
                 const acc = engine.getSettings().userAccount || {};
-                if (!acc.nickname || !acc.nickname.trim()) { host.toast.warn('请先点右上角 👤 设置你的论坛账号昵称'); return; }
+                if (!acc.nickname || !acc.nickname.trim()) { host.toast.warn('请先点顶栏「账号」设置你的论坛账号昵称'); return; }
                 const textEl = bodyEl.querySelector('#nf-comment-text');
                 const content = textEl ? textEl.value.trim() : '';
                 if (!content) { host.toast.warn('评论内容不能为空'); return; }
-                if (engine.addComment(currentPostId, { author: acc.nickname.trim(), content })) {
+                const pid = currentPostId;
+                const target = replyTarget;
+                replyTarget = null;
+                if (target && Number.isInteger(target.ci)) {
+                    if (engine.addReply(pid, target.ci, { author: acc.nickname.trim(), content, replyTo: target.ri != null ? target.author : '' })) {
+                        host.toast.success('回复已发表，等待对方回复…');
+                        engine.generateReplies(pid, { commentIndex: target.ci }).then(showReplyResult);
+                    } else {
+                        host.toast.warn('回复失败：找不到对应评论');
+                    }
+                } else if (engine.addComment(pid, { author: acc.nickname.trim(), content })) {
                     host.toast.success('评论已发表，等待回复…');
-                    const pid = currentPostId;
-                    engine.generateReplies(pid).then(res => {
-                        if (res && res.ok) host.toast.info(`有 ${res.added} 条新回复`);
-                        else if (res && res.reason === 'busy') host.toast.warn('正在生成中，稍等再试');
-                        else if (res && res.reason === 'no-api') host.toast.warn('未配置论坛专用 API');
-                        else if (res && res.reason === 'parse') host.toast.warn('回复生成失败（无法解析返回）');
-                        else if (res && res.reason === 'error') host.toast.warn('回复生成失败：' + (res.error || ''));
-                    });
+                    const post = engine.getPosts().find(x => x.id === pid);
+                    const ci = post && Array.isArray(post.comments) ? post.comments.length - 1 : -1;
+                    engine.generateReplies(pid, { commentIndex: ci }).then(showReplyResult);
                 }
                 return;
             }
@@ -394,7 +435,7 @@ export function mountUi(host, engine) {
                 return;
             }
             const card = e.target.closest('.nf-card');
-            if (card) { view = 'post'; currentPostId = card.getAttribute('data-post-id'); render(); }
+            if (card) { view = 'post'; currentPostId = card.getAttribute('data-post-id'); replyTarget = null; render(); }
         });
         bodyEl.addEventListener('change', (e) => {
             const fnEl = e.target.closest('[data-forumname]');

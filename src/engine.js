@@ -97,6 +97,13 @@ function leaksName(text, name) {
     return false;
 }
 
+// 判断是否为泛称角色（宗门长老、魔道使者之类），这类不是有名字有设定的具体 NPC
+function isGenericRoleName(name) {
+    const n = String(name || '').trim().replace(/\s+/g, '');
+    if (!n) return true;
+    return /^(?:宗门|本宗|宗内|门派|门内|魔道|正道|其他|其余|一群|众|某些|几个|诸位)?(?:长老|弟子|使者|宗主|掌门|护法|执事|首领|夫人|小姐|公子|少爷|管家|嬷嬷|丫鬟|侍女|侍卫|护卫|掌柜|伙计|村民|族人|众人|路人|网友|门人|下属|属下|师父|师尊|魔修|仙长|同门|师姐|师兄|师妹|师弟|师兄弟)们?$/.test(n);
+}
+
 // 判断一个名字是否属于“用户本人”（user / 论坛账号昵称 / @ID / 常见占位称呼）
 function isUserLike(name, userName, acc) {
     const n = String(name || '').trim().toLowerCase();
@@ -418,6 +425,25 @@ export function createForumEngine(host) {
         return true;
     }
 
+    function addReply(postId, commentIndex, { author, content, replyTo } = {}) {
+        const p = state.posts.find(x => x.id === postId);
+        const idx = Number(commentIndex);
+        const c = p && Array.isArray(p.comments) && Number.isInteger(idx) ? p.comments[idx] : null;
+        const text = String(content || '').trim();
+        if (!c || !text) return false;
+        c.replies = Array.isArray(c.replies) ? c.replies : [];
+        const item = {
+            author: String(author || '网友').trim() || '网友',
+            content: text,
+        };
+        const rt = String(replyTo || '').trim();
+        if (rt) item.replyTo = rt;
+        c.replies.push(item);
+        saveCardState();
+        notify();
+        return true;
+    }
+
     function importFromMessage(item) {
         const posts = extractForumPosts(item?.message || '');
         if (!posts.length) return [];
@@ -528,11 +554,15 @@ export function createForumEngine(host) {
                 if (isUserLike(p.name, userName, userAcc0) || isUserLike(p.alias, userName, userAcc0) || isUserLike(p.penName, userName, userAcc0)) return false;
                 return true;
             });
-            // 只保留卡面/世界书里确实出现过（有说明）的 NPC，过滤模型编造的人物
+            // 只保留卡面/世界书里确实出现过、且有名有设定的具体 NPC；过滤模型编造的人物与泛称角色
             const cardHay = String(cardText || '').toLowerCase();
             people = people.filter(p => {
-                const cands = [p.name, p.alias].filter(Boolean).map(s => String(s).trim().toLowerCase());
-                return cands.some(s => s.length >= 2 && cardHay.includes(s));
+                const nm = String(p.name || '').trim();
+                if (!nm || nm.length < 2) return false;
+                if (isGenericRoleName(nm)) return false;
+                if (!cardHay.includes(nm.toLowerCase())) return false;
+                if (!p.data && !p.identity && !p.relation) return false;
+                return true;
             });
 
             if (!people.length) return { ok: false, reason: 'scan-parse' };
@@ -722,11 +752,12 @@ export function createForumEngine(host) {
             `帖子作者在论坛的网名固定为「${postAuthor}」。`,
             `本卡的 NPC 名单（真实身份—论坛网名—关系）：\n${npcList || '（无）'}`,
             `现在有一位论坛用户「${userName || '用户'}」${userHandle ? '（' + userHandle + '）' : ''}在帖子下发了新评论——这位就是玩家本人（user）。`,
-            `请生成 1-3 条后续评论，只输出一个 \`\`\`forum-reply 代码块，JSON 结构：`,
+            `请生成 1-3 条后续回复（会挂在用户评论/回复的下面，作为同一条评论的回复，不要单开新评论），只输出一个 \`\`\`forum-reply 代码块，JSON 结构：`,
             '```forum-reply',
-            `{"comments":[{"author":"${postAuthor}","content":"回复用户的内容","replies":[]},{"author":"另一位网友网名","content":"...","replies":[]}]}`,
+            `{"replies":[{"author":"${postAuthor}","content":"回复用户的内容"},{"author":"另一位网友网名","content":"..."}]}`,
             '```',
             `要求：`,
+            `- 所有生成的回复都会被系统放到用户那条评论下面，请不要再输出顶层新评论；`,
             `- 贴主「${postAuthor}」必须回复用户（至少 1 条），语气符合其人设；`,
             `- 贴主认得出这个评论者就是自己现实中认识的那个人（user）：回复时可以用现实里的称呼、语气或暗示来回应（例如“孩子/乖宝/小崽子/你……怎么也来这儿了”），但不得直接写出真名；`,
             `- 可以让 0-1 位与用户关系密切的 NPC（例如 user 的后宫、正在调教的其他对象、知情熟人等，可从上面 NPC 名单里选）以各自的论坛网名加入评论，同样认出用户并给出暗示性回应；`,
@@ -738,7 +769,7 @@ export function createForumEngine(host) {
         ].join('\n');
     }
 
-    async function generateReplies(postId) {
+    async function generateReplies(postId, opts = {}) {
         if (busy) return { ok: false, reason: 'busy' };
         const p = state.posts.find(x => x.id === postId);
         if (!p) return { ok: false, reason: 'no-post' };
@@ -746,6 +777,11 @@ export function createForumEngine(host) {
         if (!isApiConfigured(api)) return { ok: false, reason: 'no-api' };
         const acc = settings.userAccount || {};
         const info = host.chat.getCharacterInfo();
+        const userName = host.chat.getUserName ? host.chat.getUserName() : '';
+        const comments = Array.isArray(p.comments) ? p.comments : [];
+        const ci = Number.isInteger(opts.commentIndex) ? opts.commentIndex : comments.length - 1;
+        if (ci < 0 || !comments[ci]) return { ok: false, reason: 'no-comment' };
+        const target = comments[ci];
         busy = true; notify();
         try {
             const appName = getForumName();
@@ -762,38 +798,45 @@ export function createForumEngine(host) {
             lines.push(`【帖子】${p.title}`);
             lines.push(p.body);
             lines.push('');
-            lines.push('【评论区（最后一条是用户刚发的）】');
-            (p.comments || []).forEach((c, i) => {
+            lines.push('【评论区】');
+            comments.forEach((c, i) => {
                 lines.push(`${i + 1}. ${c.author}：${c.content}`);
-                (c.replies || []).forEach(r => lines.push(`   ↳ ${r.author}：${r.content}`));
+                (c.replies || []).forEach(r => lines.push(`   ↳ ${r.author}${r.replyTo ? '（回复 ' + r.replyTo + '）' : ''}：${r.content}`));
             });
             lines.push('');
-            lines.push('请写出后续回复，只输出 ```forum-reply 代码块 JSON。');
+            lines.push(`【本次要接的楼】第 ${ci + 1} 条评论（${target.author}）${(target.replies || []).length ? ' 的回复区' : ''}：其中最后一条「${userName || '用户'}」的发言就是用户刚发的，请针对它回复。`);
+            lines.push('所有生成的回复都会放在这条评论的回复区里，只输出 ```forum-reply 代码块，格式：{"replies":[{"author":"网名","content":"回复内容"}]}。');
             const messages = [{ role: 'system', content: sys }, { role: 'user', content: cleanInputText(lines.join('\n')) }];
             const maxTokens = Math.max(256, Number(api.maxTokens) || 4096);
             const timeoutMs = Math.max(15, Number(api.timeoutSec) || 180) * 1000;
             const reply = await callForumApi(host, api, messages, { maxTokens, timeoutMs });
             const objs = extractJsonBlocks(reply || '');
-            let newComments = [];
+            const list = [];
+            const collect = (arr) => {
+                for (const r of (Array.isArray(arr) ? arr : [])) {
+                    if (!r || typeof r !== 'object') continue;
+                    if (r.content) list.push(r);
+                    if (Array.isArray(r.replies)) collect(r.replies);
+                }
+            };
             for (const o of objs) {
-                if (Array.isArray(o.comments)) newComments = newComments.concat(o.comments);
-                else if (o.author && o.content) newComments.push(o);
+                if (Array.isArray(o.replies)) collect(o.replies);
+                else if (Array.isArray(o.comments)) for (const c of o.comments) { if (c && c.content) list.push(c); }
+                else if (o.author && o.content) list.push(o);
             }
-            const existing = new Set((p.comments || []).map(c => String(c.content || '').trim()));
-            const userName = host.chat.getUserName ? host.chat.getUserName() : '';
+            target.replies = Array.isArray(target.replies) ? target.replies : [];
+            const existing = new Set(target.replies.map(r => String(r.content || '').trim()));
             let added = 0;
-            for (const c of newComments) {
-                const content = String(c?.content || '').trim();
-                const author = String(c?.author || '网友').trim() || '网友';
+            for (const r of list) {
+                const content = String(r?.content || '').trim();
+                const author = String(r?.author || '网友').trim() || '网友';
                 if (!content || existing.has(content)) continue;
-                if (isUserLike(author, userName, acc)) continue; // 不允许模型冒充用户发评论
+                if (isUserLike(author, userName, acc)) continue;
                 existing.add(content);
-                const replies = Array.isArray(c?.replies)
-                    ? c.replies
-                        .map(r => ({ author: String(r?.author || '网友').trim() || '网友', content: String(r?.content || '').trim() }))
-                        .filter(r => r.content && !isUserLike(r.author, userName, acc))
-                    : [];
-                p.comments.push({ author, content, replies });
+                const item = { author, content };
+                const rt = String(r?.replyTo || '').trim();
+                if (rt) item.replyTo = rt;
+                target.replies.push(item);
                 added++;
             }
             if (added) saveCardState();
@@ -889,7 +932,7 @@ export function createForumEngine(host) {
     return {
         loadSettings, getSettings, updateSettings,
         loadCardState, getPosts, getIdentity, getProfile, updateIdentity, resetIdentity, getForumName, updateForumName,
-        getCardKey, isInitialized, resetForNewChat, clearCard, deletePost, addComment,
+        getCardKey, isInitialized, resetForNewChat, clearCard, deletePost, addComment, addReply,
         addPost, importFromMessage, scanChat, initializeCard, generatePost, generateReplies, handleAssistantMessage,
         applyPromptInjection, subscribe, isBusy, testApi, fetchModels,
     };
