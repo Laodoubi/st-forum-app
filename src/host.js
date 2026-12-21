@@ -12,6 +12,14 @@ export function createHostAdapter() {
         error(msg) { try { globalThis.toastr?.error?.(msg); } catch (e) {} },
     };
 
+    // 世界书条目是否“开着灯”（启用）：ST 用 disable，角色卡 v2 用 enabled
+    const entryEnabled = (e) => {
+        if (!e || typeof e !== 'object') return false;
+        if (e.disable === true || e.disabled === true) return false;
+        if (e.enabled === false || e.isEnabled === false) return false;
+        return true;
+    };
+
     const chat = {
         currentChatId() {
             const st = getST();
@@ -154,7 +162,7 @@ export function createHostAdapter() {
                 add('开场白', data?.first_mes ?? ch?.first_mes);
                 add('示例对话', data?.mes_example ?? ch?.mes_example);
                 const book = data?.character_book;
-                const entries = book && Array.isArray(book.entries) ? book.entries : null;
+                const entries = book && Array.isArray(book.entries) ? book.entries.filter(e => entryEnabled(e)) : null;
                 if (entries && entries.length) {
                     const text = entries.map(e => String(e?.content || '')).filter(Boolean).join('\n');
                     if (text) parts.push(`【角色卡世界书】\n${text.slice(0, 6000)}`);
@@ -177,6 +185,7 @@ export function createHostAdapter() {
                         const entries = await th.getWorldbook(n);
                         if (Array.isArray(entries)) {
                             for (const e of entries) {
+                                if (!entryEnabled(e)) continue;
                                 const c = String(e?.content || '').trim();
                                 if (c) chunks.push(c);
                             }

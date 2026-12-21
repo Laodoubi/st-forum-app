@@ -92,11 +92,6 @@ export function mountUi(host, engine) {
           <label class="nf-set-row"><span>允许在剧情回复中发帖（向正文提示词注入规则）</span><input type="checkbox" data-set="injectRules" ${s.injectRules ? 'checked' : ''}></label>
           <label class="nf-set-row"><span>默认论坛名（未扫描时使用）</span><input type="text" data-set="appName" value="${escapeHtml(s.appName || DEFAULT_APP_NAME)}"></label>
           <label class="nf-set-row"><span>本卡论坛名（扫描角色卡后自动生成）</span><input type="text" data-forumname="1" value="${escapeHtml(engine.getForumName ? engine.getForumName() : (s.appName || DEFAULT_APP_NAME))}"></label>
-          <label class="nf-set-row"><span>本卡贴主网名（匿名）</span><input type="text" data-identity="nickname" value="${escapeHtml((engine.getIdentity() || {}).nickname || '')}"></label>
-          <label class="nf-set-row"><span>本卡贴主 @ID</span><input type="text" data-identity="handle" value="${escapeHtml((engine.getIdentity() || {}).handle || '')}"></label>
-          <div class="nf-set-actions">
-            <button type="button" class="nf-btn" data-action="reset-identity">重置本卡贴主网名（下次发帖重新自拟）</button>
-          </div>
           <div class="nf-set-actions">
             <button type="button" class="nf-btn" data-action="scan">重新扫描当前聊天里的帖子</button>
             <button type="button" class="nf-btn nf-btn-danger" data-action="clear">清空本卡论坛数据</button>

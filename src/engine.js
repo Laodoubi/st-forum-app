@@ -97,6 +97,21 @@ function leaksName(text, name) {
     return false;
 }
 
+// 判断一个名字是否属于“用户本人”（user / 论坛账号昵称 / @ID / 常见占位称呼）
+function isUserLike(name, userName, acc) {
+    const n = String(name || '').trim().toLowerCase();
+    if (!n) return false;
+    if (['你', '用户', '玩家', '主角', 'user', '{{user}}'].includes(n)) return true;
+    if (userName && n === String(userName).trim().toLowerCase()) return true;
+    if (acc) {
+        const nick = String(acc.nickname || '').trim().toLowerCase();
+        const handle = String(acc.handle || '').trim().toLowerCase();
+        if (nick && n === nick) return true;
+        if (handle && (n === handle || n === handle.replace(/^@/, ''))) return true;
+    }
+    return false;
+}
+
 function profileBlock(profile) {
     if (!profile) return '';
     const lines = [];
@@ -165,7 +180,7 @@ function buildScanSystemPrompt() {
         '- mainPenName：3-8 字，主角色的匿名网名，不得含真名/称号；mainHandle 以 @ 开头；',
         '- summary：至少 80 字，概括卡里主要人物关系与当前局势（可用真实人名，这份档案是给玩家看的上帝视角资料）；可在 summary 中提及用户（玩家）与角色的关系；',
         '- 资料中的【用户/玩家设定】是玩家扮演的人物，不要把他/她列入 people（不要输出 name 或 alias 为“你/用户/玩家/主角/{{user}}”或用户真名的条目）；',
-        '- people：列出 3-8 个关键人物，必须包含角色卡的主角色（其 isMain 为 true），其他主要角色也可设为 true；每项包含：name（真实姓名/称呼）、alias（匿名化称呼）、identity（身份）、relation（关系）、data（30-120 字关键数据：外貌性格/身份地位/关系要点等）、penName（该角色在论坛的匿名网名，3-8 字，不得含真名/称号，各人网名不能重复）、handle（以 @ 开头的ID）、isMain（是否主要角色）、usedForum（根据人设判断该角色以前是否在本论坛发过帖/是老用户；人设没写就填 false）；',
+        '- people：只列出角色卡/世界书资料中真实存在、且有较详细说明的 NPC（有姓名、身份或外貌性格等描写）；不要凭空编造卡里没有的人物，也不要列入只有一句提及、没有具体描写的小角色；必须包含角色卡的主角色（isMain 为 true），其他主要 NPC 也可设为 true；最多 8 个；每项包含：name（真实姓名/称呼）、alias（匿名化称呼）、identity（身份）、relation（关系）、data（30-120 字关键数据：外貌性格/身份地位/关系要点等）、penName（该角色在论坛的匿名网名，3-8 字，不得含真名/称号，各人网名不能重复）、handle（以 @ 开头的ID）、isMain（是否主要角色）、usedForum（根据人设判断该角色以前是否在本论坛发过帖/是老用户；人设没写就填 false）；',
         '- 所有 penName 必须各不相同，也不得等于角色真名或包含真名；',
         '- 必须输出合法 JSON（双引号、无注释、无尾逗号）。',
     ].join('\n');
@@ -195,6 +210,18 @@ function buildSeedSystemPrompt(forumName, profile, mainPenName) {
         `- 评论中不要出现“苦主”“同好”“路人”等身份标签字样；`,
         `- 只输出一个 \`\`\`forum 代码块，内容为 JSON：{"posts":[ {...}, {...}, {...}, {...} ]}。`,
     ].join('\n');
+}
+
+function findScanObject(reply) {
+    const blocks = extractJsonBlocks(reply || '');
+    const found = blocks.find(o => o && !Array.isArray(o) && (
+        o.forumName || o.forum_name || o.forumType || o.forum_type || o.summary ||
+        o.mainPenName || o.main_pen_name || o.people || o.characters
+    ));
+    if (found) return found;
+    const whole = tryParseJson(String(reply || ''));
+    if (whole && typeof whole === 'object' && !Array.isArray(whole)) return whole;
+    return null;
 }
 
 function collectSeedPosts(node, out) {
@@ -436,37 +463,58 @@ export function createForumEngine(host) {
             try { if (host.chat.getUserPersona) userPersona = host.chat.getUserPersona() || userPersona; } catch (e) {}
             const userName = host.chat.getUserName ? host.chat.getUserName() : '';
             const userPersonaText = [userPersona.name ? '名字：' + userPersona.name : '', userPersona.description || ''].filter(Boolean).join('\n');
-            const cardText = cleanInputText([
+            let rawCard = [
                 details.text || '',
                 wb ? '【世界书设定】\n' + wb : '',
                 userPersonaText ? '【用户/玩家设定】\n' + userPersonaText : '',
-            ].join('\n\n')).slice(0, 10000);
+            ].join('\n\n');
+            try {
+                rawCard = rawCard
+                    .replace(/\{\{\s*user\s*\}\}/gi, userName || '用户')
+                    .replace(/\{\{\s*char\s*\}\}/gi, info.name || '角色')
+                    .replace(/\{user\}/gi, userName || '用户');
+            } catch (e) {}
+            const cardText = cleanInputText(rawCard).slice(0, 10000);
+            const fillMacros = (s) => String(s || '')
+                .replace(/\{\{\s*user\s*\}\}/gi, userName || '用户')
+                .replace(/\{user\}/gi, userName || '用户')
+                .replace(/\{\{\s*char\s*\}\}/gi, info.name || '角色');
             const maxTokens = Math.max(2048, Number(api.maxTokens) || 4096);
             const timeoutMs = Math.max(15, Number(api.timeoutSec) || 180) * 1000;
 
-            const scanReply = await callForumApi(host, api, [
+            const scanHasPeople = (o) => {
+                if (!o) return false;
+                const p = Array.isArray(o.people) ? o.people : Array.isArray(o.characters) ? o.characters : Array.isArray(o.members) ? o.members : [];
+                return p.length > 0;
+            };
+            let scanObj = findScanObject(await callForumApi(host, api, [
                 { role: 'system', content: buildScanSystemPrompt() },
                 { role: 'user', content: `【角色卡资料】\n${cardText || '（无详细描述）'}\n\n请输出 JSON。` },
-            ], { maxTokens: 1200, timeoutMs });
-            const blocks = extractJsonBlocks(scanReply || '');
-            const scanObj = blocks.find(o => o && !Array.isArray(o) && (o.forumName || o.forum_name || o.summary || o.mainPenName || o.main_pen_name || o.people)) || null;
-            if (!scanObj) return { ok: false, reason: 'scan-parse' };
+            ], { maxTokens, timeoutMs }));
+            if (!scanHasPeople(scanObj)) {
+                // 解析失败/缺少人物关系时再试一次，强调只要完整 JSON
+                scanObj = findScanObject(await callForumApi(host, api, [
+                    { role: 'system', content: buildScanSystemPrompt() },
+                    { role: 'user', content: `【角色卡资料】\n${cardText || '（无详细描述）'}\n\n注意：上一次输出不是合法 JSON 或缺少人物关系字段。请只输出一个完整、合法的 JSON 对象（可放在代码块里），字段名与要求完全一致，必须包含 people 数组（至少 3 个 NPC），不要任何解释文字。` },
+                ], { maxTokens, timeoutMs }));
+            }
+            if (!scanObj || !scanHasPeople(scanObj)) return { ok: false, reason: 'scan-parse' };
 
             const forumNameRaw = String(pick(scanObj, ['forumName', 'forum_name', 'forum', 'name']) || '').trim();
-            const forumType = String(pick(scanObj, ['forumType', 'forum_type', 'type', '类型']) || '').trim().slice(0, 40) || '匿名分享';
-            const forumStyle = String(pick(scanObj, ['forumStyle', 'forum_style', 'style', '风格']) || '').trim().slice(0, 400);
+            const forumType = fillMacros(String(pick(scanObj, ['forumType', 'forum_type', 'type', '类型']) || '').trim()).slice(0, 40) || '匿名分享';
+            const forumStyle = fillMacros(String(pick(scanObj, ['forumStyle', 'forum_style', 'style', '风格']) || '').trim()).slice(0, 400);
             const penRaw = String(pick(scanObj, ['mainPenName', 'main_pen_name', 'penName', 'pen_name', 'mainNickname', 'nickname']) || '').trim();
             const handleRaw = String(pick(scanObj, ['mainHandle', 'main_handle', 'handle']) || '').trim();
-            const summary = String(pick(scanObj, ['summary', 'description', 'relations', 'relationship', 'situation']) || '').trim().slice(0, 600);
+            const summary = fillMacros(String(pick(scanObj, ['summary', 'description', 'relations', 'relationship', 'situation']) || '').trim()).slice(0, 600);
             const peopleRaw = Array.isArray(scanObj.people) ? scanObj.people
                 : Array.isArray(scanObj.characters) ? scanObj.characters
                 : Array.isArray(scanObj.members) ? scanObj.members : [];
             let people = peopleRaw.filter(x => x && typeof x === 'object').map(x => ({
-                name: String(pick(x, ['name', 'realName', 'fullName', '姓名', '名字']) || '').trim(),
-                alias: String(pick(x, ['alias', '称呼', 'nickname']) || '').trim(),
-                identity: String(pick(x, ['identity', 'role', '身份']) || '').trim(),
-                relation: String(pick(x, ['relation', 'relationship', '关系', 'desc', 'description']) || '').trim(),
-                data: String(pick(x, ['data', 'notes', 'info', 'details', '设定', 'description']) || '').trim().slice(0, 300),
+                name: fillMacros(String(pick(x, ['name', 'realName', 'fullName', '姓名', '名字']) || '').trim()),
+                alias: fillMacros(String(pick(x, ['alias', '称呼', 'nickname']) || '').trim()),
+                identity: fillMacros(String(pick(x, ['identity', 'role', '身份']) || '').trim()),
+                relation: fillMacros(String(pick(x, ['relation', 'relationship', '关系', 'desc', 'description']) || '').trim()),
+                data: fillMacros(String(pick(x, ['data', 'notes', 'info', 'details', '设定', 'description']) || '').trim()).slice(0, 300),
                 penName: String(pick(x, ['penName', 'pen_name', '网名', 'forumName']) || '').trim(),
                 handle: String(pick(x, ['handle', 'id', 'userId']) || '').trim(),
                 isMain: Boolean(x.isMain || x.is_main || x.main),
@@ -475,17 +523,19 @@ export function createForumEngine(host) {
 
             const normStr = (s) => String(s || '').trim().toLowerCase();
             // 用户本人（玩家）不列入人物关系；需要的话档案页会以论坛账号身份单独展示
-            const userNm = normStr(userName);
-            const userAliasSet = new Set(['你', '用户', '玩家', '主角', 'user', '{{user}}']);
+            const userAcc0 = settings.userAccount || {};
             people = people.filter(p => {
-                const nm = normStr(p.name);
-                const al = normStr(p.alias);
-                if (userNm && (nm === userNm || al === userNm)) return false;
-                if (userAliasSet.has(nm) || userAliasSet.has(al)) return false;
+                if (isUserLike(p.name, userName, userAcc0) || isUserLike(p.alias, userName, userAcc0) || isUserLike(p.penName, userName, userAcc0)) return false;
                 return true;
             });
+            // 只保留卡面/世界书里确实出现过（有说明）的 NPC，过滤模型编造的人物
+            const cardHay = String(cardText || '').toLowerCase();
+            people = people.filter(p => {
+                const cands = [p.name, p.alias].filter(Boolean).map(s => String(s).trim().toLowerCase());
+                return cands.some(s => s.length >= 2 && cardHay.includes(s));
+            });
 
-            if (!summary && !people.length && !forumNameRaw) return { ok: false, reason: 'scan-parse' };
+            if (!people.length) return { ok: false, reason: 'scan-parse' };
 
             // 给每个角色补齐唯一的匿名网名与 @ID
             const usedPen = new Set();
@@ -549,6 +599,7 @@ export function createForumEngine(host) {
             for (const p of seedPosts) {
                 if (!p || typeof p !== 'object') continue;
                 const pa = String(pick(p, ['author', 'name', 'nickname', 'user']) || '').trim();
+                if (isUserLike(pa, userName, userAcc0)) continue; // 用户本人不能以发帖人身份出现
                 const person = people.find(x => norm(x.penName) === norm(pa) || norm(x.name) === norm(pa) || norm(x.alias) === norm(pa));
                 if (person) {
                     p.author = person.penName;
@@ -578,14 +629,21 @@ export function createForumEngine(host) {
         try {
             const appName = getForumName();
             const userName = host.chat.getUserName ? host.chat.getUserName() : '';
+            const userAcc = settings.userAccount || {};
             const norm = (s) => String(s || '').trim().toLowerCase();
-            const people = (state.profile && Array.isArray(state.profile.people)) ? state.profile.people : [];
+            const allPeople = (state.profile && Array.isArray(state.profile.people)) ? state.profile.people : [];
+            // 用户本人绝不能成为发帖人
+            const people = allPeople.filter(p => p && !isUserLike(p.name, userName, userAcc) && !isUserLike(p.alias, userName, userAcc) && !isUserLike(p.penName, userName, userAcc));
             const cn = norm(char);
             let person = people.find(p => norm(p.name) === cn || norm(p.alias) === cn || norm(p.penName) === cn) || null;
             if (!person) person = people.find(p => norm(p.name) === norm(info.name)) || people.find(p => p.isMain) || null;
             let ident = person && person.penName
                 ? { nickname: person.penName, handle: person.handle || (state.identity && state.identity.handle) || '@anon' }
                 : (state.identity && state.identity.nickname ? state.identity : null);
+            if (ident && isUserLike(ident.nickname, userName, userAcc)) {
+                const primary = people.find(p => p.penName) || null;
+                ident = primary ? { nickname: primary.penName, handle: primary.handle || '@anon' } : null;
+            }
             const hasIdent = Boolean(ident);
             const authorLower = ident && ident.nickname ? String(ident.nickname).trim().toLowerCase() : '';
             const postedAlready = Boolean(authorLower) && state.posts.some(p => String(p.author || '').trim().toLowerCase() === authorLower);
@@ -617,7 +675,7 @@ export function createForumEngine(host) {
                 const cand = posts[0] || {};
                 const nick = String(cand.author || '').trim();
                 let handle = String(cand.handle || '').trim();
-                if (!nick || nick.length > 16 || leaksName(nick, char) || leaksName(nick, userName)) {
+                if (!nick || nick.length > 16 || leaksName(nick, char) || leaksName(nick, userName) || isUserLike(nick, userName, userAcc)) {
                     ident = fallbackIdentity(cardKey);
                 } else {
                     if (!handle) handle = '@anon' + String(hashStr(nick) % 100000).padStart(5, '0');
@@ -651,16 +709,28 @@ export function createForumEngine(host) {
         const desc = description ? `\n【贴主设定（仅供把握语气，不可写进回复）】\n${cleanInputText(description).slice(0, 800)}` : '';
         const forumType = cleanInputText((profile && profile.forumType) || '匿名分享');
         const forumStyle = cleanInputText((profile && profile.forumStyle) || '');
+        const userName = cleanInputText(acc?.nickname || '');
+        const userHandle = cleanInputText(acc?.handle || '');
+        const npcList = (profile && Array.isArray(profile.people) ? profile.people : [])
+            .filter(p => p && p.penName)
+            .slice(0, 8)
+            .map(p => `- ${p.name || p.alias || '?'}（论坛网名「${p.penName}」${p.handle ? '，' + p.handle : ''}；关系：${p.relation || '—'}）`)
+            .join('\n');
         return [
             `你是匿名论坛「${appName}」的评论区模拟器。论坛类型：${forumType}${forumStyle ? '；论坛风格：' + forumStyle : ''}。这是一个成人向匿名论坛。`,
             `帖子作者「${postAuthor}」是一位匿名贴主，其人设如下（不得暴露真名/称号/地名）：${desc}`,
-            `现在有一位论坛用户「${acc.nickname || '用户'}」在帖子下发了新评论。`,
+            `帖子作者在论坛的网名固定为「${postAuthor}」。`,
+            `本卡的 NPC 名单（真实身份—论坛网名—关系）：\n${npcList || '（无）'}`,
+            `现在有一位论坛用户「${userName || '用户'}」${userHandle ? '（' + userHandle + '）' : ''}在帖子下发了新评论——这位就是玩家本人（user）。`,
             `请生成 1-3 条后续评论，只输出一个 \`\`\`forum-reply 代码块，JSON 结构：`,
             '```forum-reply',
             `{"comments":[{"author":"${postAuthor}","content":"回复用户的内容","replies":[]},{"author":"另一位网友网名","content":"...","replies":[]}]}`,
             '```',
             `要求：`,
             `- 贴主「${postAuthor}」必须回复用户（至少 1 条），语气符合其人设；`,
+            `- 贴主认得出这个评论者就是自己现实中认识的那个人（user）：回复时可以用现实里的称呼、语气或暗示来回应（例如“孩子/乖宝/小崽子/你……怎么也来这儿了”），但不得直接写出真名；`,
+            `- 可以让 0-1 位与用户关系密切的 NPC（例如 user 的后宫、正在调教的其他对象、知情熟人等，可从上面 NPC 名单里选）以各自的论坛网名加入评论，同样认出用户并给出暗示性回应；`,
+            `- 其他匿名网友（包括与 user 不熟的 NPC、苦主、路人等）不能认出用户真身，只把他当普通网友，按各自语气评论；`,
             `- 可让 1-2 位其他匿名网友加入讨论：可能是不明真相的知情人（发酸、质疑、试探）、看热闹出主意的，或普通路人；`,
             `- 每位评论者要有辨识度的匿名网名（风格贴合论坛类型「${forumType}」）和各自语气，禁止“匿名网友A”“网友1”这类占位名；以下网名已经在本论坛出现过，请另造新网名、不要重复：${usedNamesText || '（暂无）'}；`,
             `- 不得出现任何真名、称号、身份、地址；不要在评论里写“苦主”“同好”“路人”等身份标签；`,
@@ -710,16 +780,20 @@ export function createForumEngine(host) {
                 else if (o.author && o.content) newComments.push(o);
             }
             const existing = new Set((p.comments || []).map(c => String(c.content || '').trim()));
+            const userName = host.chat.getUserName ? host.chat.getUserName() : '';
             let added = 0;
             for (const c of newComments) {
                 const content = String(c?.content || '').trim();
+                const author = String(c?.author || '网友').trim() || '网友';
                 if (!content || existing.has(content)) continue;
+                if (isUserLike(author, userName, acc)) continue; // 不允许模型冒充用户发评论
                 existing.add(content);
-                p.comments.push({
-                    author: String(c?.author || '网友').trim() || '网友',
-                    content,
-                    replies: Array.isArray(c?.replies) ? c.replies.map(r => ({ author: String(r?.author || '网友'), content: String(r?.content || '') })) : [],
-                });
+                const replies = Array.isArray(c?.replies)
+                    ? c.replies
+                        .map(r => ({ author: String(r?.author || '网友').trim() || '网友', content: String(r?.content || '').trim() }))
+                        .filter(r => r.content && !isUserLike(r.author, userName, acc))
+                    : [];
+                p.comments.push({ author, content, replies });
                 added++;
             }
             if (added) saveCardState();
@@ -735,6 +809,12 @@ export function createForumEngine(host) {
     async function handleAssistantMessage(latest, key, eventText) {
         loadCardState();
         if (!settings.enabled) {
+            state.lastAutoKey = key;
+            saveCardState();
+            return { ok: true, skipped: true };
+        }
+        const speakerName = String(latest?.name || '').trim();
+        if (speakerName && isUserLike(speakerName, host.chat.getUserName ? host.chat.getUserName() : '', settings.userAccount || {})) {
             state.lastAutoKey = key;
             saveCardState();
             return { ok: true, skipped: true };
