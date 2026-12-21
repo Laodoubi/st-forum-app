@@ -259,6 +259,26 @@
 }
 .nf-reply-hint button { background: none; border: none; color: #9aa0b4; font-size: 12px; cursor: pointer; margin-left: 6px; }
 .nf-reply .nf-reply-btn { font-size: 11px; }
+.nf-fold-btn {
+  display: block;
+  margin: 6px auto 8px;
+  background: none;
+  border: none;
+  color: #a58bff;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+.nf-fold-btn:hover { color: #d0bfff; }
+.nf-media-inline {
+  display: block;
+  margin: 6px 0;
+  padding: 6px 8px;
+  background: #222433;
+  border-radius: 6px;
+  color: #c9c9d8;
+  font-size: 13px;
+}
 .nf-reply {
   margin-top: 6px;
   padding-left: 10px;

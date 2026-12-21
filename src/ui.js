@@ -8,14 +8,23 @@ export function mountUi(host, engine) {
     let view = 'feed';
     let currentPostId = null;
     let replyTarget = null;
+    let showAllComments = false;
+    const expandedReplies = new Set();
     let isOpen = false;
     let apiModels = [];
 
     function statLikes(p) { return p.likes != null ? p.likes : Math.floor(seededRand(hashStr(String(p.id) + 'like')) * 500 + 20); }
     function statForwards(p) { return p.forwards != null ? p.forwards : Math.floor(seededRand(hashStr(String(p.id) + 'fwd')) * 30); }
 
+    function renderBody(text) {
+        let html = escapeHtml(String(text || ''));
+        html = html.replace(/【(图片|视频|语音)：([^】\n]{0,300})】/g, (m, kind, desc) =>
+            `<span class="nf-media-inline">${kind === '图片' ? '🖼' : kind === '视频' ? '🎬' : '🎧'} ${kind}：${desc}</span>`);
+        return html.replace(/\n/g, '<br>');
+    }
+
     function renderCard(p) {
-        const preview = escapeHtml(p.body).replace(/\n/g, '<br>');
+        const preview = renderBody(p.body);
         return `<div class="nf-card" data-post-id="${escapeHtml(p.id)}">
           <div class="nf-head">
             <span class="nf-avatar">${escapeHtml(String(p.author || '?').slice(0, 1))}</span>
@@ -32,18 +41,34 @@ export function mountUi(host, engine) {
     }
 
     function renderComment(c, ci) {
-        const replies = (c.replies || []).map((r, ri) => {
+        const allReplies = Array.isArray(c.replies) ? c.replies : [];
+        const expanded = expandedReplies.has(ci);
+        const visibleReplies = (!expanded && allReplies.length > 2) ? allReplies.slice(0, 2) : allReplies;
+        const replies = visibleReplies.map((r, ri) => {
             const to = r.replyTo ? `回复 @${escapeHtml(r.replyTo)}：` : '';
-            return `<div class="nf-reply" data-ci="${ci}" data-ri="${ri}"><span class="nf-reply-name">${escapeHtml(r.author)}</span>：${to}${escapeHtml(r.content)}<button type="button" class="nf-reply-btn" data-ci="${ci}" data-ri="${ri}" data-author="${escapeHtml(r.author)}">回复</button></div>`;
+            return `<div class="nf-reply" data-ci="${ci}" data-ri="${ri}"><span class="nf-reply-name">${escapeHtml(r.author)}</span>：${to}${renderBody(r.content)}<button type="button" class="nf-reply-btn" data-ci="${ci}" data-ri="${ri}" data-author="${escapeHtml(r.author)}">回复</button></div>`;
         }).join('');
-        return `<div class="nf-comment" data-ci="${ci}"><div class="nf-comment-line"><span class="nf-comment-name">${escapeHtml(c.author)}</span>：${escapeHtml(c.content)}<button type="button" class="nf-reply-btn" data-ci="${ci}" data-author="${escapeHtml(c.author)}">回复</button></div>${replies}</div>`;
+        const foldReplies = allReplies.length > 2
+            ? (expanded
+                ? `<button type="button" class="nf-fold-btn" data-fold-reply="${ci}">收起回复</button>`
+                : `<button type="button" class="nf-fold-btn" data-fold-reply="${ci}">展开其余 ${allReplies.length - 2} 条回复</button>`)
+            : '';
+        return `<div class="nf-comment" data-ci="${ci}"><div class="nf-comment-line"><span class="nf-comment-name">${escapeHtml(c.author)}</span>：${renderBody(c.content)}<button type="button" class="nf-reply-btn" data-ci="${ci}" data-author="${escapeHtml(c.author)}">回复</button></div>${replies}${foldReplies}</div>`;
     }
 
     function renderPostDetail(p) {
         const acc = engine.getSettings().userAccount || {};
         const accName = acc.nickname && acc.nickname.trim() ? acc.nickname.trim() : '未设置昵称（请先点顶栏「账号」）';
         const media = (p.media || []).map(m => `<div class="nf-media">${escapeHtml(m)}</div>`).join('');
-        const comments = (p.comments || []).map((c, i) => renderComment(c, i)).join('');
+        const allComments = Array.isArray(p.comments) ? p.comments : [];
+        const totalComments = allComments.length;
+        const visibleComments = (!showAllComments && totalComments > 4) ? allComments.slice(0, 4) : allComments;
+        const comments = visibleComments.map((c, i) => renderComment(c, i)).join('');
+        const foldComments = totalComments > 4
+            ? (showAllComments
+                ? '<button type="button" class="nf-fold-btn" data-fold="comments">收起评论</button>'
+                : `<button type="button" class="nf-fold-btn" data-fold="comments">展开其余 ${totalComments - 4} 条评论</button>`)
+            : '';
         const replyHint = replyTarget && replyTarget.author
             ? `<div id="nf-reply-hint" class="nf-reply-hint">正在回复 @${escapeHtml(replyTarget.author)} <button type="button" id="nf-reply-cancel">取消</button></div>`
             : '<div id="nf-reply-hint" class="nf-reply-hint nf-hidden"></div>';
@@ -57,11 +82,12 @@ export function mountUi(host, engine) {
             <button class="nf-del" data-del-id="${escapeHtml(p.id)}" title="删除本帖">🗑</button>
           </div>
           <div class="nf-post-title">${escapeHtml(p.title)}</div>
-          <div class="nf-post-body">${escapeHtml(p.body).replace(/\n/g, '<br>')}</div>
+          <div class="nf-post-body">${renderBody(p.body)}</div>
           ${media}
-          <div class="nf-stats">💬 ${(p.comments || []).length} 评论　↻ ${statForwards(p)} 转发　❤ ${statLikes(p)} 点赞</div>
-          <div class="nf-comments-title">评论（${(p.comments || []).length}）</div>
+          <div class="nf-stats">💬 ${totalComments} 评论　↻ ${statForwards(p)} 转发　❤ ${statLikes(p)} 点赞</div>
+          <div class="nf-comments-title">评论（${totalComments}）</div>
           ${comments || '<div class="nf-empty">暂无评论</div>'}
+          ${foldComments}
           <div class="nf-comment-form">
             <div class="nf-comment-as">以「${escapeHtml(accName)}」身份留言</div>
             ${replyHint}
@@ -322,6 +348,15 @@ export function mountUi(host, engine) {
         root.querySelector('#nf-post-btn').addEventListener('click', onPostClick);
         root.querySelector('#nf-scan-btn').addEventListener('click', () => { const n = engine.scanChat(); host.toast.info(`扫描完成，新增 ${n} 条帖子`); view = 'feed'; render(); });
         bodyEl.addEventListener('click', (e) => {
+            const fold = e.target.closest('[data-fold]');
+            if (fold) { showAllComments = !showAllComments; render(); return; }
+            const foldReply = e.target.closest('[data-fold-reply]');
+            if (foldReply) {
+                const ci = Number(foldReply.getAttribute('data-fold-reply'));
+                if (expandedReplies.has(ci)) expandedReplies.delete(ci); else expandedReplies.add(ci);
+                render();
+                return;
+            }
             if (e.target.closest('#nf-reply-cancel')) {
                 replyTarget = null;
                 const hint = bodyEl.querySelector('#nf-reply-hint');
@@ -354,6 +389,7 @@ export function mountUi(host, engine) {
                 const pid = currentPostId;
                 const target = replyTarget;
                 replyTarget = null;
+                showAllComments = true;
                 if (target && Number.isInteger(target.ci)) {
                     if (engine.addReply(pid, target.ci, { author: acc.nickname.trim(), content, replyTo: target.ri != null ? target.author : '' })) {
                         host.toast.success('回复已发表，等待对方回复…');
@@ -435,7 +471,7 @@ export function mountUi(host, engine) {
                 return;
             }
             const card = e.target.closest('.nf-card');
-            if (card) { view = 'post'; currentPostId = card.getAttribute('data-post-id'); replyTarget = null; render(); }
+            if (card) { view = 'post'; currentPostId = card.getAttribute('data-post-id'); replyTarget = null; showAllComments = false; expandedReplies.clear(); render(); }
         });
         bodyEl.addEventListener('change', (e) => {
             const fnEl = e.target.closest('[data-forumname]');
