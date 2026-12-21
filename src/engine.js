@@ -61,6 +61,8 @@ function normalizeState(raw) {
         identity: { nickname: String(id.nickname || ''), handle: String(id.handle || '') },
         profile: {
             forumName: String(pf.forumName || ''),
+            forumType: String(pf.forumType || ''),
+            forumStyle: String(pf.forumStyle || ''),
             summary: String(pf.summary || ''),
             people: Array.isArray(pf.people) ? pf.people : [],
             initialized: Boolean(pf.initialized),
@@ -106,27 +108,35 @@ function profileBlock(profile) {
     return `\n【论坛档案（内部参考，供理解人物关系；绝不可照抄其中真名/称号/身份/地名）】\n${lines.join('\n').slice(0, 900)}`;
 }
 
-function buildSystemPrompt(identity, appName, description, profile) {
+function buildSystemPrompt(identity, appName, description, profile, isNewcomer, usedNamesText) {
     const desc = description ? `\n【角色设定（仅供你把握语气与性格，绝不可把里面的真名/身份/地名写进帖子）】\n${cleanInputText(description).slice(0, 1200)}` : '';
     const hasId = Boolean(identity && identity.nickname);
     const nick = hasId ? identity.nickname : '（请自拟匿名网名）';
     const hd = hasId && identity.handle ? identity.handle : '@（自拟ID）';
+    const ftype = profile && profile.forumType ? profile.forumType : '匿名分享';
+    const fstyle = profile && profile.forumStyle ? cleanInputText(profile.forumStyle).slice(0, 300) : '';
+    const styleLine = fstyle ? `\n【论坛类型与风格】${cleanInputText(ftype)}：${fstyle}` : `\n【论坛类型】${cleanInputText(ftype)}`;
+    const newcomerLine = isNewcomer
+        ? `\n这是你第一次在本论坛发帖：请以新人/初次发帖的口吻来写（例如“潜水很久，第一次鼓起勇气发帖”“刚来这个论坛不久”之类），可以带点紧张、试探或求指教；除非角色设定明确说她/他以前在这里发过帖。`
+        : '';
     return [
-        `你是匿名论坛「${appName}」的发帖代笔。现在要替一位匿名贴主写一条帖子。`,
-        `贴主是一个真实人物，但帖子是匿名的：绝对不能在帖子里暴露贴主或对方的真实姓名、称号、官职、门派、具体地名、年号等任何可识别信息。`,
+        `你是匿名论坛「${appName}」的发帖代笔。这个论坛主要分享色情、母子乱伦、NTL/绿帽等成人向内容，发帖人都用匿名网名，绝不能在帖子里暴露任何真实姓名、称号、官职、门派、具体地名、年号等可识别信息。${styleLine}`,
+        `贴主是一个真实人物，帖子必须用贴合其性格的第一人称口吻，围绕刚刚用户与贴主之间发生的事件来写。`,
         `用关系代词称呼：贴主自称“我/姐姐/阿姨/妈妈/娘亲”等，提到对方时用“儿子/孩子/乖宝/那孩子/小家伙/他”等模糊说法。`,
         hasId
             ? `贴主的论坛网名固定为「${nick}」（handle：${hd}），本次发帖 author 必须原样写「${nick}」，handle 必须原样写「${hd}」。`
-            : `这是该角色第一次在本论坛发帖：请根据贴主的性格设定，替他/她取一个匿名但有个性的网名（3-8 字，不得包含真名、称号、地名、官职；例如“夜半听雨”“深巷闲人”）和一个 @handle，写进 author / handle 字段；之后会固定使用。`,
-        `帖子必须用贴合贴主性格的第一人称口吻，围绕刚刚用户与贴主之间发生的事件来写。`,
+            : `这是该角色第一次在本论坛发帖：请根据贴主的性格设定，替他/她取一个匿名但有个性的网名（3-8 字，不得包含真名、称号、地名、官职）和一个 @handle，写进 author / handle 字段；之后会固定使用。`,
+        newcomerLine,
         `只输出一个 \`\`\`forum 代码块，里面是严格合法的 JSON，不要输出代码块以外的任何文字。JSON 结构示例：`,
         '```forum',
-        `{"author":"${nick}","handle":"${hd}","title":"帖子标题","body":"正文，2-4段，段间用\\n分隔","media":[],"comments":[{"author":"夜半吃瓜","handle":"@qiaogua","content":"评论内容","replies":[{"author":"${nick}","content":"回复内容"}]}]}`,
+        `{"author":"${nick}","handle":"${hd}","title":"帖子标题","body":"第一段……\\n第二段……\\n第三段……\\n第四段……","media":[],"comments":[{"author":"论坛网友网名","content":"评论内容","replies":[{"author":"${nick}","content":"回复内容"}]}]}`,
         '```',
-        `要求：`,
-        `- author 按上文规则填写；title 简短有力，绝不包含真名/称号/地名；`,
-        `- body 具体、口语化、有细节，绝不出现任何真名、称号、身份、地址；`,
-        `- comments 安排 4-6 条匿名网友评论，各有鲜明网名与口吻：可以有看热闹的、求细节的、阴阳怪气的、像知情人一样发酸或试探的；所有评论者都用有辨识度的网名（如“夜半吃瓜”“巷口刘婶”），禁止“匿名网友A”“网友1”这类占位名，不得重名；`,
+        `【标题与正文要求】`,
+        `- 标题要简洁明了、突出帖子主题；可以是对事件的高度概括但不透露任何私人信息、可以匿名指代别人（例如“今天乖宝的大肉棒又把骚母猪肏坏了”），也可以是一句表达个人情绪的感慨（例如“儿子的需求，就是我的愿望”）；`,
+        `- 正文要特别具体细致，篇幅为四个段落（段与段之间换行），内容要与贴主最近一次经历的事件紧密相关，不得出现真名、称号、身份、地址；`,
+        `【评论要求】`,
+        `- comments 安排 4-6 条匿名网友评论，网名要有辨识度、风格要贴合论坛类型（${cleanInputText(ftype)}），每次新造不重名，禁止“匿名网友A”“网友1”这类占位名，也不要使用固定示例名；以下网名已经在本论坛出现过，请另造新网名、不要重复：${usedNamesText || '（暂无）'}；`,
+        `- 评论语气要多样：可以有求细节的、看热闹的、阴阳怪气的、像知情人一样发酸或试探的；所有评论都不得暴露任何真实身份；`,
         `- 评论里不要写“苦主”“同好”“路人”之类的身份标签；`,
         `- 可留 1 条开放式提问/起哄评论，方便别人继续接话；`,
         `- 不要输出代码块以外的任何文字。${desc}${profileBlock(profile)}`,
@@ -145,36 +155,45 @@ function buildInlineRuleText(appName) {
 function buildScanSystemPrompt() {
     return [
         '你是匿名论坛的策划。阅读下面这位角色的卡面资料，提炼用于匿名论坛的设定。',
+        '这是一个以成人内容为主的匿名论坛（分享色情、母子乱伦、NTL/绿帽、熟女话题等）。请根据卡面判断这张卡应该对应什么样的论坛。',
         '只输出一个合法 JSON 对象（可放在 ```json 代码块里），不要输出其他解释性文字。字段名必须与下面完全一致：',
-        '{"forumName":"论坛名称","mainPenName":"主角色在论坛的匿名网名","mainHandle":"@主角色ID","summary":"人物关系与当前局势（可用真实姓名）","people":[{"name":"角色真实姓名","alias":"匿名称呼","identity":"身份","relation":"与其他角色的关系","data":"关键设定/数据/外貌性格要点","penName":"该角色在论坛的匿名网名","handle":"@该角色ID","isMain":true}]}',
+        '{"forumName":"论坛名称","forumType":"论坛类型","forumStyle":"论坛风格","mainPenName":"主角色在论坛的匿名网名","mainHandle":"@主角色ID","summary":"人物关系与当前局势（可用真实姓名）","people":[{"name":"角色真实姓名","alias":"匿名称呼","identity":"身份","relation":"与其他角色的关系","data":"关键设定/数据/外貌性格要点","penName":"该角色在论坛的匿名网名","handle":"@该角色ID","isMain":true,"usedForum":false}]}',
         '要求：',
         '- forumName：2-6 个字，匿名论坛的名字，氛围贴合卡面，不得包含角色真名、称号、地名、官职；',
+        '- forumType：2-12 字，说明这是一个什么类型的论坛，例如“母子乱伦分享”“NTL/绿帽交流”“仙侠熟女树洞”“熟妇深夜投稿”等；要与卡面人物关系相符；',
+        '- forumStyle：1-2 句话，描述这个论坛的网友人群、整体语气、常聊话题、起网名的风格（例如：多用古风或现代网名、语气露骨/文艺/毒舌等），供以后生成网友评论时保持一致；',
         '- mainPenName：3-8 字，主角色的匿名网名，不得含真名/称号；mainHandle 以 @ 开头；',
         '- summary：至少 80 字，概括卡里主要人物关系与当前局势（可用真实人名，这份档案是给玩家看的上帝视角资料）；可在 summary 中提及用户（玩家）与角色的关系；',
         '- 资料中的【用户/玩家设定】是玩家扮演的人物，不要把他/她列入 people（不要输出 name 或 alias 为“你/用户/玩家/主角/{{user}}”或用户真名的条目）；',
-        '- people：列出 3-8 个关键人物，必须包含角色卡的主角色（其 isMain 为 true），其他主要角色也可设为 true；每项包含：name（真实姓名/称呼）、alias（匿名化称呼）、identity（身份）、relation（关系）、data（30-120 字关键数据：外貌性格/身份地位/关系要点等）、penName（该角色在论坛的匿名网名，3-8 字，不得含真名/称号，各人网名不能重复）、handle（以 @ 开头的ID）、isMain（是否主要角色）；',
+        '- people：列出 3-8 个关键人物，必须包含角色卡的主角色（其 isMain 为 true），其他主要角色也可设为 true；每项包含：name（真实姓名/称呼）、alias（匿名化称呼）、identity（身份）、relation（关系）、data（30-120 字关键数据：外貌性格/身份地位/关系要点等）、penName（该角色在论坛的匿名网名，3-8 字，不得含真名/称号，各人网名不能重复）、handle（以 @ 开头的ID）、isMain（是否主要角色）、usedForum（根据人设判断该角色以前是否在本论坛发过帖/是老用户；人设没写就填 false）；',
         '- 所有 penName 必须各不相同，也不得等于角色真名或包含真名；',
         '- 必须输出合法 JSON（双引号、无注释、无尾逗号）。',
     ].join('\n');
 }
 
 function buildSeedSystemPrompt(forumName, profile, mainPenName) {
-    const mains = (profile.people || []).filter(p => p && p.penName);
-    const mainList = mains.length
-        ? mains.map(p => `- ${p.name || p.alias || '?'}（论坛网名「${p.penName}」，${p.handle || ''}）`).join('\n')
-        : `- 主角色（论坛网名「${mainPenName}」）`;
+    const forumType = cleanInputText(profile.forumType || '匿名分享');
+    const forumStyle = cleanInputText(profile.forumStyle || '');
+    const regulars = (profile.people || []).filter(p => p && p.penName && p.usedForum);
+    const regularList = regulars.length
+        ? regulars.map(p => `- ${p.name || p.alias || '?'}（论坛网名「${p.penName}」，${p.handle || ''}）`).join('\n')
+        : '';
+    const mainRule = regulars.length
+        ? `- 4 条帖子中：1-2 条由以下老用户角色发布（author 必须原样写对应网名），其余 2-3 条由论坛里的其他匿名网友发布；`
+        : `- 4 条帖子全部由论坛里的匿名网友发布（网名与语气贴合论坛类型「${forumType}」，彼此不同）；不要使用主要角色的网名（他们还没在这里发过帖）；`;
     return [
-        `你是匿名论坛「${forumName}」的内容生成器。请根据人物档案，生成 5 条“论坛以往的帖子”（时间设定在最近剧情发生之前），供以后与剧情新帖做对比。`,
+        `你是匿名论坛「${forumName}」的内容生成器。这是一处以成人内容为主的匿名论坛（分享色情、母子乱伦、NTL/绿帽、熟女话题等），论坛类型：${forumType}${forumStyle ? '；论坛风格：' + forumStyle : ''}。`,
+        `请根据人物档案与论坛类型，生成 4 条“论坛以往的帖子”（时间设定在最近剧情发生之前），供以后与剧情新帖做对比。`,
         profileBlock(profile),
-        `【可发帖的主要角色】\n${mainList}`,
+        regularList ? `【本论坛的老用户角色（以前发过帖）】\n${regularList}` : '【主要角色在本论坛都是新人，以前没发过帖】',
         `要求：`,
-        `- 5 条帖子中：至少 3 条由上面的主要角色发布（author 必须原样写对应网名；如果名单里有多个角色，至少让其中 2 个角色各发 1 条）；其余 2 条由其他匿名网友发布；`,
-        `- 每条帖子必须包含：author（网名）、handle（@ID）、title（标题）、body（正文，2-4段，段间用\\n）、media（数组，可为空）、comments（数组，3-5 条）；`,
+        mainRule,
+        `- 每条帖子必须包含：author（网名）、handle（@ID）、title（标题，简洁突出主题）、body（正文，四个段落，段间换行，具体细致）、media（数组，可为空）、comments（数组，3-4 条）；`,
         `- 每条评论必须是对象：{"author":"评论者网名","content":"评论内容","replies":[{"author":"回复者网名","content":"回复内容"}]}，content 不能为空；`,
-        `- 所有网名要有辨识度，不同人不同网名，不得重名；`,
+        `- 网友网名要贴合论坛类型「${forumType}」的氛围（古风/现代/仙侠/都市等），有辨识度，彼此不重复，禁止“匿名网友A”“网友1”这类占位名；`,
         `- 帖子的正文与评论里严禁出现任何真实姓名、称号、官职、门派、具体地名；用“我/孩子/那孩子/家里那位”等模糊称呼；`,
         `- 评论中不要出现“苦主”“同好”“路人”等身份标签字样；`,
-        `- 只输出一个 \`\`\`forum 代码块，内容为 JSON：{"posts":[ {...}, {...}, {...}, {...}, {...} ]}。`,
+        `- 只输出一个 \`\`\`forum 代码块，内容为 JSON：{"posts":[ {...}, {...}, {...}, {...} ]}。`,
     ].join('\n');
 }
 
@@ -434,6 +453,8 @@ export function createForumEngine(host) {
             if (!scanObj) return { ok: false, reason: 'scan-parse' };
 
             const forumNameRaw = String(pick(scanObj, ['forumName', 'forum_name', 'forum', 'name']) || '').trim();
+            const forumType = String(pick(scanObj, ['forumType', 'forum_type', 'type', '类型']) || '').trim().slice(0, 40) || '匿名分享';
+            const forumStyle = String(pick(scanObj, ['forumStyle', 'forum_style', 'style', '风格']) || '').trim().slice(0, 400);
             const penRaw = String(pick(scanObj, ['mainPenName', 'main_pen_name', 'penName', 'pen_name', 'mainNickname', 'nickname']) || '').trim();
             const handleRaw = String(pick(scanObj, ['mainHandle', 'main_handle', 'handle']) || '').trim();
             const summary = String(pick(scanObj, ['summary', 'description', 'relations', 'relationship', 'situation']) || '').trim().slice(0, 600);
@@ -449,6 +470,7 @@ export function createForumEngine(host) {
                 penName: String(pick(x, ['penName', 'pen_name', '网名', 'forumName']) || '').trim(),
                 handle: String(pick(x, ['handle', 'id', 'userId']) || '').trim(),
                 isMain: Boolean(x.isMain || x.is_main || x.main),
+                usedForum: Boolean(x.usedForum || x.used_forum || x.used_before || x.isRegular),
             })).filter(x => x.name || x.alias || x.penName).slice(0, 8);
 
             const normStr = (s) => String(s || '').trim().toLowerCase();
@@ -507,7 +529,7 @@ export function createForumEngine(host) {
             }
             if (!mainHandle) mainHandle = '@anon' + String(hashStr(mainPenName) % 100000).padStart(5, '0');
 
-            const profile = { forumName, summary, people, initialized: true };
+            const profile = { forumName, forumType, forumStyle, summary, people, initialized: true };
             state.identity = { nickname: mainPenName, handle: mainHandle };
 
             const hadProfile = Boolean(state.profile && ((Array.isArray(state.profile.people) && state.profile.people.length) || state.profile.summary));
@@ -516,7 +538,7 @@ export function createForumEngine(host) {
             if (shouldSeed) {
                 const seedReply = await callForumApi(host, api, [
                     { role: 'system', content: buildSeedSystemPrompt(forumName, profile, state.identity.nickname) },
-                    { role: 'user', content: '请生成 5 条以往帖子（其中至少 2 条由主要角色发布），只输出 ```forum 代码块 JSON。' },
+                    { role: 'user', content: '请生成 4 条以往帖子，只输出 ```forum 代码块 JSON。' },
                 ], { maxTokens: Math.max(2048, maxTokens), timeoutMs });
                 seedPosts = extractSeedPosts(seedReply || '');
             }
@@ -565,7 +587,18 @@ export function createForumEngine(host) {
                 ? { nickname: person.penName, handle: person.handle || (state.identity && state.identity.handle) || '@anon' }
                 : (state.identity && state.identity.nickname ? state.identity : null);
             const hasIdent = Boolean(ident);
-            const sys = buildSystemPrompt(hasIdent ? ident : null, appName, description || info.description || '', state.profile);
+            const authorLower = ident && ident.nickname ? String(ident.nickname).trim().toLowerCase() : '';
+            const postedAlready = Boolean(authorLower) && state.posts.some(p => String(p.author || '').trim().toLowerCase() === authorLower);
+            const isNewcomer = Boolean(ident) && !postedAlready && !(person && person.usedForum);
+            const usedNameSet = new Set();
+            for (const post of state.posts) {
+                for (const c of (post.comments || [])) {
+                    if (c.author) usedNameSet.add(c.author);
+                    for (const r of (c.replies || [])) if (r.author) usedNameSet.add(r.author);
+                }
+            }
+            const usedNamesText = Array.from(usedNameSet).slice(0, 20).join('、');
+            const sys = buildSystemPrompt(hasIdent ? ident : null, appName, description || info.description || '', state.profile, isNewcomer, usedNamesText);
             const user = [
                 '【最近发生的事件（仅供理解，绝不可写出其中的真名/身份）】',
                 eventText ? cleanInputText(eventText) : '（刚有一段互动，但事件内容暂缺）',
@@ -614,10 +647,12 @@ export function createForumEngine(host) {
         }
     }
 
-    function buildReplySystemPrompt(postAuthor, appName, description, acc, profile) {
+    function buildReplySystemPrompt(postAuthor, appName, description, acc, profile, usedNamesText) {
         const desc = description ? `\n【贴主设定（仅供把握语气，不可写进回复）】\n${cleanInputText(description).slice(0, 800)}` : '';
+        const forumType = cleanInputText((profile && profile.forumType) || '匿名分享');
+        const forumStyle = cleanInputText((profile && profile.forumStyle) || '');
         return [
-            `你是匿名论坛「${appName}」的评论区模拟器。`,
+            `你是匿名论坛「${appName}」的评论区模拟器。论坛类型：${forumType}${forumStyle ? '；论坛风格：' + forumStyle : ''}。这是一个成人向匿名论坛。`,
             `帖子作者「${postAuthor}」是一位匿名贴主，其人设如下（不得暴露真名/称号/地名）：${desc}`,
             `现在有一位论坛用户「${acc.nickname || '用户'}」在帖子下发了新评论。`,
             `请生成 1-3 条后续评论，只输出一个 \`\`\`forum-reply 代码块，JSON 结构：`,
@@ -627,7 +662,7 @@ export function createForumEngine(host) {
             `要求：`,
             `- 贴主「${postAuthor}」必须回复用户（至少 1 条），语气符合其人设；`,
             `- 可让 1-2 位其他匿名网友加入讨论：可能是不明真相的知情人（发酸、质疑、试探）、看热闹出主意的，或普通路人；`,
-            `- 每位评论者要有辨识度的匿名网名和各自语气（如“夜半吃瓜”“巷口刘婶”），禁止“匿名网友A”“网友1”这类占位名，不得重名；`,
+            `- 每位评论者要有辨识度的匿名网名（风格贴合论坛类型「${forumType}」）和各自语气，禁止“匿名网友A”“网友1”这类占位名；以下网名已经在本论坛出现过，请另造新网名、不要重复：${usedNamesText || '（暂无）'}；`,
             `- 不得出现任何真名、称号、身份、地址；不要在评论里写“苦主”“同好”“路人”等身份标签；`,
             `- 只输出代码块，不要输出其他文字。${profileBlock(profile)}`,
         ].join('\n');
@@ -644,7 +679,15 @@ export function createForumEngine(host) {
         busy = true; notify();
         try {
             const appName = getForumName();
-            const sys = buildReplySystemPrompt(p.author, appName, info.description || '', acc, state.profile);
+            const usedNames = new Set();
+            for (const post of state.posts) {
+                for (const c of (post.comments || [])) {
+                    if (c.author) usedNames.add(c.author);
+                    for (const r of (c.replies || [])) if (r.author) usedNames.add(r.author);
+                }
+            }
+            const usedNamesText = Array.from(usedNames).slice(0, 20).join('、');
+            const sys = buildReplySystemPrompt(p.author, appName, info.description || '', acc, state.profile, usedNamesText);
             const lines = [];
             lines.push(`【帖子】${p.title}`);
             lines.push(p.body);

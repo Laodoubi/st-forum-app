@@ -118,6 +118,8 @@ export function mountUi(host, engine) {
             <div class="nf-profile-info">
               <div class="nf-profile-title">${escapeHtml(prof.forumName || engine.getForumName())}</div>
               <div class="nf-profile-sub">角色卡：${escapeHtml(info.name || '未选择')}${ident.nickname ? ' · 本卡网名：' + escapeHtml(ident.nickname) : ''}</div>
+              ${prof.forumType ? `<div class="nf-profile-sub">论坛类型：${escapeHtml(prof.forumType)}</div>` : ''}
+              ${prof.forumStyle ? `<div class="nf-profile-sub">论坛风格：${escapeHtml(prof.forumStyle)}</div>` : ''}
             </div>
             <button type="button" class="nf-btn" data-action="init-card">${scanned ? '重新扫描' : '扫描角色卡'}</button>
           </div>
