@@ -104,6 +104,18 @@ function isGenericRoleName(name) {
     return /^(?:宗门|本宗|宗内|门派|门内|魔道|正道|其他|其余|一群|众|某些|几个|诸位)?(?:长老|弟子|使者|宗主|掌门|护法|执事|首领|夫人|小姐|公子|少爷|管家|嬷嬷|丫鬟|侍女|侍卫|护卫|掌柜|伙计|村民|族人|众人|路人|网友|门人|下属|属下|师父|师尊|魔修|仙长|同门|师姐|师兄|师妹|师弟|师兄弟)们?$/.test(n);
 }
 
+// 找出贴主现实中“苦主/丈夫”类 NPC（他们在论坛里必须认不出贴主与 user）
+function cuckoldNames(profile) {
+    const out = [];
+    const people = (profile && Array.isArray(profile.people)) ? profile.people : [];
+    for (const p of people) {
+        if (!p || !p.name) continue;
+        const text = `${p.relation || ''} ${p.identity || ''} ${p.data || ''}`;
+        if (/丈夫|老公|未婚夫|夫婿|苦主/.test(text)) out.push(p.name);
+    }
+    return out;
+}
+
 // 判断一个名字是否属于“用户本人”（user / 论坛账号昵称 / @ID / 常见占位称呼）
 function isUserLike(name, userName, acc) {
     const n = String(name || '').trim().toLowerCase();
@@ -137,6 +149,7 @@ function buildSystemPrompt(identity, appName, description, profile, isNewcomer, 
     const hd = hasId && identity.handle ? identity.handle : '@（自拟ID）';
     const ftype = profile && profile.forumType ? profile.forumType : '匿名分享';
     const fstyle = profile && profile.forumStyle ? cleanInputText(profile.forumStyle).slice(0, 300) : '';
+    const cuckolds = cuckoldNames(profile);
     const styleLine = fstyle ? `\n【论坛类型与风格】${cleanInputText(ftype)}：${fstyle}` : `\n【论坛类型】${cleanInputText(ftype)}`;
     const newcomerLine = isNewcomer
         ? `\n这是你第一次在本论坛发帖：请以新人/初次发帖的口吻来写（例如“潜水很久，第一次鼓起勇气发帖”“刚来这个论坛不久”之类），可以带点紧张、试探或求指教；除非角色设定明确说她/他以前在这里发过帖。`
@@ -160,6 +173,7 @@ function buildSystemPrompt(identity, appName, description, profile, isNewcomer, 
         `【评论要求】`,
         `- comments 安排 4-6 条匿名网友评论，网名要有辨识度、风格要贴合论坛类型（${cleanInputText(ftype)}），每次新造不重名，禁止“匿名网友A”“网友1”这类占位名，也不要使用固定示例名；评论区里女性网友要明显多于男性网友（约 2:1），网名与语气符合各自性别；以下网名已经在本论坛出现过，请另造新网名、不要重复：${usedNamesText || '（暂无）'}；`,
         `- 评论语气要多样：可以有求细节的、看热闹的、阴阳怪气的、像知情人一样发酸或试探的；所有评论都不得暴露任何真实身份；`,
+        `- 论坛是匿名的：评论区不能出现贴主现实中的丈夫/苦主等 NPC 认出贴主或 user 的内容（他们不知道贴主在论坛发帖，也认不出 user）；${cuckolds.length ? '特别是：' + cuckolds.join('、') + '。' : ''}`,
         `- 评论里不要写“苦主”“同好”“路人”之类的身份标签；`,
         `- 可留 1 条开放式提问/起哄评论，方便别人继续接话；`,
         `- 不要输出代码块以外的任何文字。${desc}${profileBlock(profile)}`,
@@ -217,6 +231,7 @@ function buildSeedSystemPrompt(forumName, profile, mainPenName) {
         `- 每条评论必须是对象：{"author":"评论者网名","content":"评论内容","replies":[{"author":"回复者网名","content":"回复内容"}]}，content 不能为空；评论区里女性网友要明显多于男性网友；`,
         `- 网友网名要贴合论坛类型「${forumType}」的氛围（古风/现代/仙侠/都市等），有辨识度，彼此不重复，禁止“匿名网友A”“网友1”这类占位名；`,
         `- 帖子的正文与评论里严禁出现任何真实姓名、称号、官职、门派、具体地名；用“我/孩子/那孩子/家里那位”等模糊称呼；`,
+        `- 论坛是匿名的：评论区不能出现贴主现实中的丈夫/苦主等 NPC 认出贴主或 user 的内容（他们不知道贴主在论坛发帖，也认不出 user）；`,
         `- 评论中不要出现“苦主”“同好”“路人”等身份标签字样；`,
         `- 只输出一个 \`\`\`forum 代码块，内容为 JSON：{"posts":[ {...}, {...}, {...}, {...} ]}。`,
     ].join('\n');
@@ -749,6 +764,7 @@ export function createForumEngine(host) {
             .slice(0, 8)
             .map(p => `- ${p.name || p.alias || '?'}（论坛网名「${p.penName}」${p.handle ? '，' + p.handle : ''}；关系：${p.relation || '—'}）`)
             .join('\n');
+        const cuckolds = cuckoldNames(profile);
         return [
             `你是匿名论坛「${appName}」的评论区模拟器。论坛类型：${forumType}${forumStyle ? '；论坛风格：' + forumStyle : ''}。这是一个成人向匿名论坛。`,
             `帖子作者「${postAuthor}」是一位匿名贴主，其人设如下（不得暴露真名/称号/地名）：${desc}`,
@@ -765,6 +781,7 @@ export function createForumEngine(host) {
             `- 贴主认得出这个评论者就是自己现实中认识的那个人（user）：回复时可以用现实里的称呼、语气或暗示来回应（例如“孩子/乖宝/小崽子/你……怎么也来这儿了”），但不得直接写出真名；`,
             `- 可以让 0-1 位与用户关系密切的 NPC（例如 user 的后宫、正在调教的其他对象、知情熟人等，可从上面 NPC 名单里选）以各自的论坛网名加入评论，同样认出用户并给出暗示性回应；`,
             `- 其他匿名网友（包括与 user 不熟的 NPC、苦主、路人等）不能认出用户真身，只把他当普通网友，按各自语气评论；`,
+            `- 论坛是匿名的：${cuckolds.length ? cuckolds.join('、') + ' 等贴主现实中的丈夫/苦主 NPC 不知道贴主在这里发帖，也认不出 user；绝不能让他们认出贴主或 user，不能让他们说“我老婆/我家那位/你老公”之类暴露身份的话；' : ''}所有现实中的丈夫/苦主类 NPC 即使出现在评论区，也只能当毫不知情的普通网友；`,
             `- 可让 1-2 位其他匿名网友加入讨论：可能是不明真相的知情人（发酸、质疑、试探）、看热闹出主意的，或普通路人；`,
             `- 每位评论者要有辨识度的匿名网名（风格贴合论坛类型「${forumType}」）和各自语气，禁止“匿名网友A”“网友1”这类占位名；以下网名已经在本论坛出现过，请另造新网名、不要重复：${usedNamesText || '（暂无）'}；`,
             `- 回复者里女性网友要明显多于男性网友（约 2:1），网名与语气符合各自性别；`,

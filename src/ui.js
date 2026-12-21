@@ -10,6 +10,7 @@ export function mountUi(host, engine) {
     let replyTarget = null;
     let showAllComments = false;
     const expandedReplies = new Set();
+    let lastViewKey = '';
     let isOpen = false;
     let apiModels = [];
 
@@ -112,14 +113,12 @@ export function mountUi(host, engine) {
             return;
         }
         bodyEl.innerHTML = posts.map(renderCard).join('');
-        bodyEl.scrollTop = 0;
     }
 
     function renderPost() {
         const p = engine.getPosts().find(x => x.id === currentPostId);
         if (!p) { view = 'feed'; return renderFeed(); }
         bodyEl.innerHTML = renderPostDetail(p);
-        bodyEl.scrollTop = 0;
     }
 
     function renderSettings() {
@@ -246,12 +245,16 @@ export function mountUi(host, engine) {
         if (titleEl) titleEl.textContent = (engine.getForumName && engine.getForumName()) || s.appName || DEFAULT_APP_NAME;
         if (backBtn) backBtn.classList.toggle('nf-hidden', view === 'feed');
         if (footerEl) footerEl.style.display = (view === 'settings' || view === 'account' || view === 'profile' || view === 'api') ? 'none' : 'flex';
+        const prevScroll = bodyEl ? bodyEl.scrollTop : 0;
         if (view === 'post') renderPost();
         else if (view === 'settings') renderSettings();
         else if (view === 'account') renderAccount();
         else if (view === 'profile') renderProfile();
         else if (view === 'api') renderApi();
         else renderFeed();
+        const key = view === 'post' ? 'post:' + currentPostId : view;
+        if (bodyEl) bodyEl.scrollTop = (key === lastViewKey) ? prevScroll : 0;
+        lastViewKey = key;
     }
 
     function layout() {
@@ -284,6 +287,10 @@ export function mountUi(host, engine) {
         ensureMounted();
         view = 'feed';
         currentPostId = null;
+        replyTarget = null;
+        showAllComments = false;
+        expandedReplies.clear();
+        lastViewKey = '';
         isOpen = true;
         overlay.classList.remove('nf-hidden');
         layout();
