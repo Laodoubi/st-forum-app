@@ -3,6 +3,7 @@ export const VERSION = '2.2.0';
 export const SETTINGS_SLOT = 'npc_forum';
 export const FORUMS_SLOT = 'npc_forum_forums';
 export const PROMPT_INJECT_ID = 'NPC_FORUM_RULES';
+export const PROMPT_MEMORY_ID = 'NPC_FORUM_MEMORY';
 export const DEFAULT_APP_NAME = '妈妈论坛';
 
 export const DEFAULT_SETTINGS = Object.freeze({

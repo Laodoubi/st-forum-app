@@ -19,9 +19,15 @@ export function mountUi(host, engine) {
 
     function renderBody(text) {
         let html = escapeHtml(String(text || ''));
-        html = html.replace(/【(图片|视频|语音)：([^】\n]{0,300})】/g, (m, kind, desc) =>
-            `<span class="nf-media-inline">${kind === '图片' ? '🖼' : kind === '视频' ? '🎬' : '🎧'} ${kind}：${desc}</span>`);
-        return html.replace(/\n/g, '<br>');
+        const mediaHolders = [];
+        html = html.replace(/【(图片|视频|语音)：([^】\n]{0,300})】/g, (m, kind, desc) => {
+            mediaHolders.push(`<span class="nf-media-inline">${kind === '图片' ? '🖼' : kind === '视频' ? '🎬' : '🎧'} ${kind}：${desc}</span>`);
+            return `\u0001M${mediaHolders.length - 1}\u0001`;
+        });
+        html = html.replace(/@([A-Za-z0-9_\-\u4e00-\u9fa5·]{1,24})/g, '<span class="nf-mention">@$1</span>');
+        html = html.replace(/\n/g, '<br>');
+        html = html.replace(/\u0001M(\d+)\u0001/g, (m, i) => mediaHolders[Number(i)] || '');
+        return html;
     }
 
     function renderCard(p) {
@@ -92,6 +98,8 @@ export function mountUi(host, engine) {
           <div class="nf-comment-form">
             <div class="nf-comment-as">以「${escapeHtml(accName)}」身份留言</div>
             ${replyHint}
+            <div class="nf-comment-tools"><button type="button" id="nf-mention-btn">＠ 提到</button></div>
+            <div id="nf-mention-pick" class="nf-mention-pick nf-hidden"></div>
             <textarea id="nf-comment-text" rows="2" placeholder="写评论…（发出后贴主/网友会回复）"></textarea>
             <button type="button" id="nf-comment-submit">发表评论</button>
           </div>
@@ -139,6 +147,14 @@ export function mountUi(host, engine) {
         </div>`;
     }
 
+    function renderPersonPosts(p) {
+        const all = engine.getPosts ? engine.getPosts() : [];
+        const my = all.filter(x => p && p.penName && String(x.author || '').trim() === String(p.penName).trim());
+        if (!my.length) return '<div class="nf-person-id">在本论坛还没有发过帖</div>';
+        const items = my.slice(0, 3).map(x => `<div class="nf-person-rel nf-person-post">《${escapeHtml(x.title)}》${x.body ? '：' + escapeHtml(String(x.body).replace(/\s+/g, ' ').slice(0, 40)) : ''}</div>`).join('');
+        return `<div class="nf-person-id">已发帖 ${my.length} 篇：</div>${items}${my.length > 3 ? '<div class="nf-person-id">……</div>' : ''}`;
+    }
+
     function renderProfile() {
         const info = (host.chat.getCharacterInfo && host.chat.getCharacterInfo()) || { name: '' };
         const prof = (engine.getProfile && engine.getProfile()) || {};
@@ -175,6 +191,7 @@ export function mountUi(host, engine) {
                   <div class="nf-person-rel">${escapeHtml(p.relation || '')}</div>
                   ${p.data ? `<div class="nf-person-rel nf-person-data">${escapeHtml(p.data)}</div>` : ''}
                   ${p.penName ? `<div class="nf-person-id">论坛网名：${escapeHtml(p.penName)} ${escapeHtml(p.handle || '')}</div>` : ''}
+                  ${renderPersonPosts(p)}
                 </div>
               </div>`).join('') : '<div class="nf-empty">还没有扫描角色卡。<br>点上方「扫描角色卡」，会根据卡面生成论坛名、人物关系和以往帖子。</div>'}
             <div class="nf-set-tip">扫描会读取角色卡（以及酒馆助手绑定的世界书）并调用论坛专用 API；点「重新扫描」可更新档案。</div>
@@ -384,6 +401,47 @@ export function mountUi(host, engine) {
                 }
                 const ta = bodyEl.querySelector('#nf-comment-text');
                 if (ta) ta.focus();
+                return;
+            }
+            const mentionBtn = e.target.closest('#nf-mention-btn');
+            if (mentionBtn) {
+                const pick = bodyEl.querySelector('#nf-mention-pick');
+                if (!pick) return;
+                if (pick.classList.contains('nf-hidden')) {
+                    const names = new Set();
+                    const prof = (engine.getProfile && engine.getProfile()) || {};
+                    for (const p of (prof.people || [])) if (p && p.penName) names.add(p.penName);
+                    const post = engine.getPosts().find(x => x.id === currentPostId);
+                    for (const c of ((post && post.comments) || [])) {
+                        if (c.author) names.add(c.author);
+                        for (const r of (c.replies || [])) if (r.author) names.add(r.author);
+                    }
+                    const acc0 = engine.getSettings().userAccount || {};
+                    if (acc0.nickname) names.delete(String(acc0.nickname).trim());
+                    pick.innerHTML = names.size
+                        ? Array.from(names).slice(0, 30).map(n => `<button type="button" class="nf-mention-item" data-mention="@${escapeHtml(n)}">@${escapeHtml(n)}</button>`).join('')
+                        : '<span class="nf-mention-empty">暂无可以@的人</span>';
+                    pick.classList.remove('nf-hidden');
+                } else {
+                    pick.classList.add('nf-hidden');
+                }
+                return;
+            }
+            const mentionItem = e.target.closest('.nf-mention-item');
+            if (mentionItem) {
+                const ta = bodyEl.querySelector('#nf-comment-text');
+                const handle = mentionItem.getAttribute('data-mention') || '';
+                if (ta && handle) {
+                    const start = ta.selectionStart == null ? ta.value.length : ta.selectionStart;
+                    const end = ta.selectionEnd == null ? ta.value.length : ta.selectionEnd;
+                    const insert = handle + ' ';
+                    ta.value = ta.value.slice(0, start) + insert + ta.value.slice(end);
+                    const pos = start + insert.length;
+                    ta.focus();
+                    try { ta.setSelectionRange(pos, pos); } catch (err) {}
+                }
+                const pick2 = bodyEl.querySelector('#nf-mention-pick');
+                if (pick2) pick2.classList.add('nf-hidden');
                 return;
             }
             const submit = e.target.closest('#nf-comment-submit');

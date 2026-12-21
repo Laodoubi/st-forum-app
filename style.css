@@ -279,6 +279,22 @@
   color: #c9c9d8;
   font-size: 13px;
 }
+.nf-comment-tools { display: flex; justify-content: flex-end; margin: 2px 0 4px; }
+#nf-mention-btn { background: none; border: none; color: #a58bff; font-size: 12px; cursor: pointer; padding: 2px 4px; }
+.nf-mention-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px;
+  margin-bottom: 6px;
+  background: #1f2130;
+  border-radius: 8px;
+  max-height: 130px;
+  overflow-y: auto;
+}
+.nf-mention-item { background: #2a2c3d; border: none; color: #cfcfe0; font-size: 12px; padding: 3px 8px; border-radius: 999px; cursor: pointer; }
+.nf-mention { color: #7fb7ff; font-weight: 600; }
+.nf-mention-empty { font-size: 12px; color: #8b8ba0; }
 .nf-reply {
   margin-top: 6px;
   padding-left: 10px;
@@ -430,6 +446,7 @@
   word-break: break-all;
 }
 .nf-person-data { color: #b9b9c8; font-size: 13px; }
+.nf-person-post { color: #a9a9bd; font-size: 12px; line-height: 1.5; margin-top: 2px; }
 .nf-person-body { flex: 1; min-width: 0; }
 .nf-person-id { font-size: 12px; color: #8b8ba0; line-height: 1.4; }
 .nf-person-rel { font-size: 13px; color: #d6d6e2; line-height: 1.6; margin-top: 2px; }

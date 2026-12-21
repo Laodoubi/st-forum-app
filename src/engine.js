@@ -1,4 +1,4 @@
-import { DEFAULT_APP_NAME, DEFAULT_SETTINGS } from './constants.js';
+import { DEFAULT_APP_NAME, DEFAULT_SETTINGS, PROMPT_MEMORY_ID } from './constants.js';
 import { extractForumPosts, extractJsonBlocks, hashStr, makeId, postSig, tryParseJson } from './parser.js';
 import { callForumApi, fetchModelList, isApiConfigured } from './api.js';
 
@@ -142,7 +142,7 @@ function profileBlock(profile) {
     return `\n【论坛档案（内部参考，供理解人物关系；绝不可照抄其中真名/称号/身份/地名）】\n${lines.join('\n').slice(0, 900)}`;
 }
 
-function buildSystemPrompt(identity, appName, description, profile, isNewcomer, usedNamesText) {
+function buildSystemPrompt(identity, appName, description, profile, isNewcomer, usedNamesText, userNick) {
     const desc = description ? `\n【角色设定（仅供你把握语气与性格，绝不可把里面的真名/身份/地名写进帖子）】\n${cleanInputText(description).slice(0, 1200)}` : '';
     const hasId = Boolean(identity && identity.nickname);
     const nick = hasId ? identity.nickname : '（请自拟匿名网名）';
@@ -154,6 +154,12 @@ function buildSystemPrompt(identity, appName, description, profile, isNewcomer, 
     const newcomerLine = isNewcomer
         ? `\n这是你第一次在本论坛发帖：请以新人/初次发帖的口吻来写（例如“潜水很久，第一次鼓起勇气发帖”“刚来这个论坛不久”之类），可以带点紧张、试探或求指教；除非角色设定明确说她/他以前在这里发过帖。`
         : '';
+    const mentionNames = [];
+    if (userNick) mentionNames.push('@' + String(userNick).trim());
+    if (profile && Array.isArray(profile.people)) {
+        for (const p of profile.people) if (p && p.penName) mentionNames.push('@' + p.penName);
+    }
+    const mentionLine = `可以用 @网名 提到的人：${mentionNames.join('、') || '（暂无；也可 @ 其他网友的论坛网名）'}。在正文或评论里可用 @ 点他们，方便互相呼应；只能 @ 论坛网名/账号昵称，不得 @ 真名。`;
     return [
         `你是匿名论坛「${appName}」的发帖代笔。这个论坛主要分享色情、母子乱伦、NTL/绿帽等成人向内容，发帖人都用匿名网名，绝不能在帖子里暴露任何真实姓名、称号、官职、门派、具体地名、年号等可识别信息。${styleLine}`,
         `贴主是一个真实人物，帖子必须用贴合其性格的第一人称口吻，围绕刚刚用户与贴主之间发生的事件来写。`,
@@ -162,6 +168,7 @@ function buildSystemPrompt(identity, appName, description, profile, isNewcomer, 
             ? `贴主的论坛网名固定为「${nick}」（handle：${hd}），本次发帖 author 必须原样写「${nick}」，handle 必须原样写「${hd}」。`
             : `这是该角色第一次在本论坛发帖：请根据贴主的性格设定，替他/她取一个匿名但有个性的网名（3-8 字，不得包含真名、称号、地名、官职）和一个 @handle，写进 author / handle 字段；之后会固定使用。`,
         newcomerLine,
+        mentionLine,
         `只输出一个 \`\`\`forum 代码块，里面是严格合法的 JSON，不要输出代码块以外的任何文字。JSON 结构示例：`,
         '```forum',
         `{"author":"${nick}","handle":"${hd}","title":"帖子标题","body":"第一段……\\n第二段……\\n第三段……\\n第四段……","media":[],"comments":[{"author":"论坛网友网名","content":"评论内容","replies":[{"author":"${nick}","content":"回复内容"}]}]}`,
@@ -229,6 +236,7 @@ function buildSeedSystemPrompt(forumName, profile, mainPenName) {
         `- 网友性别要平衡：4 条旧帖中至少 3 条由女性网友发布（熟女、人妻、母亲等女性视角，贴合本论坛主题），男性网友帖子最多 1-2 条；网名与语气要符合各自性别；`,
         `- 没有发图/发视频功能：用【图片：对图片内容的描述】或【视频：对视频内容的描述】的形式在正文里代替（每条帖子 0-2 处，另起一行），也可以放在 media 数组里；`,
         `- 每条评论必须是对象：{"author":"评论者网名","content":"评论内容","replies":[{"author":"回复者网名","content":"回复内容"}]}，content 不能为空；评论区里女性网友要明显多于男性网友；`,
+        `- 正文和评论里可以用 @论坛网名 点名其他网友（只能 @ 论坛网名，不得 @ 真名），网友之间可以互相 @ 接话；`,
         `- 网友网名要贴合论坛类型「${forumType}」的氛围（古风/现代/仙侠/都市等），有辨识度，彼此不重复，禁止“匿名网友A”“网友1”这类占位名；`,
         `- 帖子的正文与评论里严禁出现任何真实姓名、称号、官职、门派、具体地名；用“我/孩子/那孩子/家里那位”等模糊称呼；`,
         `- 论坛是匿名的：评论区不能出现贴主现实中的丈夫/苦主等 NPC 认出贴主或 user 的内容（他们不知道贴主在论坛发帖，也认不出 user）；`,
@@ -338,6 +346,7 @@ export function createForumEngine(host) {
         if (!out.byCard || typeof out.byCard !== 'object') out.byCard = {};
         out.byCard[cardKey] = state;
         host.storage.writeForumsRaw(out);
+        try { applyPromptInjection(); } catch (e) {}
     }
     function ensureIdentity() {
         if (!state.identity || !state.identity.nickname) {
@@ -704,10 +713,16 @@ export function createForumEngine(host) {
                 }
             }
             const usedNamesText = Array.from(usedNameSet).slice(0, 20).join('、');
-            const sys = buildSystemPrompt(hasIdent ? ident : null, appName, description || info.description || '', state.profile, isNewcomer, usedNamesText);
+            const userNick = String((settings.userAccount || {}).nickname || '').trim();
+            const sys = buildSystemPrompt(hasIdent ? ident : null, appName, description || info.description || '', state.profile, isNewcomer, usedNamesText, userNick);
+            const myHistory = (ident && ident.nickname)
+                ? state.posts.filter(x => String(x.author || '').trim().toLowerCase() === String(ident.nickname).trim().toLowerCase()).slice(0, 3)
+                : [];
+            const historyText = myHistory.map(x => `- 《${x.title}》：${String(x.body || '').replace(/\s+/g, ' ').slice(0, 80)}`).join('\n');
             const user = [
                 '【最近发生的事件（仅供理解，绝不可写出其中的真名/身份）】',
                 eventText ? cleanInputText(eventText) : '（刚有一段互动，但事件内容暂缺）',
+                historyText ? `\n【你以前在本论坛发过的帖子（记住这些，避免内容重复，可自然呼应）】\n${historyText}` : '',
                 '',
                 `请以匿名贴主${hasIdent ? `「${ident.nickname}」` : ''}的身份写一条论坛帖子，按要求只输出 \`\`\`forum 代码块。`,
             ].join('\n');
@@ -753,12 +768,17 @@ export function createForumEngine(host) {
         }
     }
 
-    function buildReplySystemPrompt(postAuthor, appName, description, acc, profile, usedNamesText) {
+    function buildReplySystemPrompt(postAuthor, appName, description, acc, profile, usedNamesText, historyText) {
         const desc = description ? `\n【贴主设定（仅供把握语气，不可写进回复）】\n${cleanInputText(description).slice(0, 800)}` : '';
         const forumType = cleanInputText((profile && profile.forumType) || '匿名分享');
         const forumStyle = cleanInputText((profile && profile.forumStyle) || '');
         const userName = cleanInputText(acc?.nickname || '');
         const userHandle = cleanInputText(acc?.handle || '');
+        const mentionNames = [];
+        if (userName) mentionNames.push('@' + userName);
+        for (const p of (profile && Array.isArray(profile.people) ? profile.people : [])) {
+            if (p && p.penName) mentionNames.push('@' + p.penName);
+        }
         const npcList = (profile && Array.isArray(profile.people) ? profile.people : [])
             .filter(p => p && p.penName)
             .slice(0, 8)
@@ -786,6 +806,8 @@ export function createForumEngine(host) {
             `- 每位评论者要有辨识度的匿名网名（风格贴合论坛类型「${forumType}」）和各自语气，禁止“匿名网友A”“网友1”这类占位名；以下网名已经在本论坛出现过，请另造新网名、不要重复：${usedNamesText || '（暂无）'}；`,
             `- 回复者里女性网友要明显多于男性网友（约 2:1），网名与语气符合各自性别；`,
             `- 没有发图/发视频功能：如需表现图片或视频，可用【图片：画面描述】或【视频：片段描述】写在回复内容里，不要输出真实链接；`,
+            `- 可以用 @网名 点名：${mentionNames.join('、') || '（可 @ 贴主或其他网友的论坛网名）'}；贴主/网友回复时可用 @${userName || '用户'} 或 @其他网名 互相呼应，但不得 @ 真名；`,
+            historyText ? `- 贴主以前在本论坛发过的帖子（可自然呼应，避免重复）：\n${historyText}` : '',
             `- 不得出现任何真名、称号、身份、地址；不要在评论里写“苦主”“同好”“路人”等身份标签；`,
             `- 只输出代码块，不要输出其他文字。${profileBlock(profile)}`,
         ].join('\n');
@@ -815,7 +837,10 @@ export function createForumEngine(host) {
                 }
             }
             const usedNamesText = Array.from(usedNames).slice(0, 20).join('、');
-            const sys = buildReplySystemPrompt(p.author, appName, info.description || '', acc, state.profile, usedNamesText);
+            const authorLower = String(p.author || '').trim().toLowerCase();
+            const history = state.posts.filter(x => x.id !== p.id && String(x.author || '').trim().toLowerCase() === authorLower).slice(0, 3);
+            const historyText = history.map(x => `- 《${x.title}》：${String(x.body || '').replace(/\s+/g, ' ').slice(0, 80)}`).join('\n');
+            const sys = buildReplySystemPrompt(p.author, appName, info.description || '', acc, state.profile, usedNamesText, historyText);
             const lines = [];
             lines.push(`【帖子】${p.title}`);
             lines.push(p.body);
@@ -936,12 +961,59 @@ export function createForumEngine(host) {
         }
     }
 
+    function buildMemoryText() {
+        if (!settings.enabled) return '';
+        const info = host.chat.getCharacterInfo ? host.chat.getCharacterInfo() : { name: '' };
+        const prof = state.profile || {};
+        const people = Array.isArray(prof.people) ? prof.people.filter(p => p && p.penName) : [];
+        const norm = (s) => String(s || '').trim().toLowerCase();
+        const allPosts = Array.isArray(state.posts) ? state.posts : [];
+        const postsOf = (pen) => allPosts.filter(x => norm(x.author) === norm(pen));
+        const mainName = norm(info.name);
+        let mains = people.filter(p => norm(p.name) === mainName || p.isMain);
+        if (!mains.length && people.length) mains = [people[0]];
+        const lines = [];
+        lines.push(`【匿名论坛「${getForumName()}」的记忆（你在论坛里的匿名身份；当用户问起论坛或你发的帖子时，可以知道这些内容。不要主动向不熟的人暴露论坛或网名，也不要写真实姓名）】`);
+        const shown = new Set();
+        for (const p of mains) {
+            if (!p || !p.penName) continue;
+            shown.add(norm(p.penName));
+            const list = postsOf(p.penName);
+            lines.push(`你的论坛网名：${p.penName}${p.handle ? '（' + p.handle + '）' : ''}；已发 ${list.length} 帖`);
+            list.slice(0, 5).forEach((x, i) => {
+                const excerpt = String(x.body || '').replace(/\s+/g, ' ').slice(0, 70);
+                lines.push(`  ${i + 1}. 《${x.title}》：${excerpt}（评论 ${(x.comments || []).length} 条）`);
+            });
+            if (list.length > 5) lines.push(`  ……还有 ${list.length - 5} 条更早的帖子`);
+        }
+        const otherLines = [];
+        for (const p of people) {
+            if (shown.has(norm(p.penName))) continue;
+            const list = postsOf(p.penName);
+            if (!list.length) continue;
+            otherLines.push(`  - ${p.name || p.alias || '?'}（网名「${p.penName}」）：${list.slice(0, 2).map(x => '《' + x.title + '》').join('、')}`);
+        }
+        if (otherLines.length) {
+            lines.push('【本卡其他 NPC 的论坛网名与帖子（仅供你了解）】');
+            lines.push(otherLines.slice(0, 6).join('\n'));
+        }
+        const acc = settings.userAccount || {};
+        if (acc.nickname) lines.push(`用户在论坛的账号：${acc.nickname}${acc.handle ? '（' + acc.handle + '）' : ''}`);
+        return cleanInputText(lines.join('\n')).slice(0, 1800);
+    }
+
     function applyPromptInjection() {
-        if (!settings.enabled || !settings.injectRules) {
+        if (!host.prompt || typeof host.prompt.setInjection !== 'function') return;
+        if (!settings.enabled) {
             host.prompt.setInjection('', 2);
+            host.prompt.setInjection('', 2, PROMPT_MEMORY_ID);
             return;
         }
-        host.prompt.setInjection(buildInlineRuleText(getForumName()), 2);
+        if (settings.injectRules) host.prompt.setInjection(buildInlineRuleText(getForumName()), 2);
+        else host.prompt.setInjection('', 2);
+        try {
+            host.prompt.setInjection(buildMemoryText(), 2, PROMPT_MEMORY_ID);
+        } catch (e) {}
     }
 
     function subscribe(fn) {

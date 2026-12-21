@@ -1,4 +1,4 @@
-import { FORUMS_SLOT, PROMPT_INJECT_ID, SETTINGS_SLOT } from './constants.js';
+import { FORUMS_SLOT, PROMPT_INJECT_ID, PROMPT_MEMORY_ID, SETTINGS_SLOT } from './constants.js';
 
 export function createHostAdapter() {
     const getST = () => {
@@ -260,13 +260,13 @@ export function createHostAdapter() {
     };
 
     const prompt = {
-        setInjection(content, depth = 2) {
+        setInjection(content, depth = 2, id = PROMPT_INJECT_ID) {
             const st = getST();
             if (!st || typeof st.setExtensionPrompt !== 'function') return false;
             try {
                 const types = st.extension_prompt_types || { IN_CHAT: 1 };
                 const roles = st.extension_prompt_roles || { SYSTEM: 0 };
-                st.setExtensionPrompt(PROMPT_INJECT_ID, String(content || ''), types.IN_CHAT ?? 1, depth, false, roles.SYSTEM ?? 0);
+                st.setExtensionPrompt(id || PROMPT_INJECT_ID, String(content || ''), types.IN_CHAT ?? 1, depth, false, roles.SYSTEM ?? 0);
                 return true;
             } catch (e) { return false; }
         },
