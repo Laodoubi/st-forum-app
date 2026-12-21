@@ -60,6 +60,33 @@ export function createHostAdapter() {
             const st = getST();
             try { return String(st?.name1 || '').trim(); } catch (e) { return ''; }
         },
+        getUserPersona() {
+            const st = getST();
+            if (!st) return { name: '', description: '' };
+            const name = String(st.name1 || '').trim();
+            try {
+                const pu = st.powerUserSettings || {};
+                const personas = pu.personas || {};
+                const descs = pu.persona_descriptions || {};
+                let avatarId = null;
+                try { if (st.chatMetadata && st.chatMetadata.persona) avatarId = st.chatMetadata.persona; } catch (e) {}
+                if (!avatarId) {
+                    for (const [id, nm] of Object.entries(personas)) {
+                        if (String(nm || '').trim() === name) { avatarId = id; break; }
+                    }
+                }
+                if (!avatarId && pu.default_persona) avatarId = pu.default_persona;
+                let description = '';
+                if (avatarId && descs && descs[avatarId]) {
+                    const d = descs[avatarId];
+                    description = typeof d === 'string' ? d : String(d?.description || '');
+                }
+                if (!description && pu.persona_description) description = String(pu.persona_description || '');
+                return { name, description: String(description || '').trim() };
+            } catch (e) {
+                return { name, description: '' };
+            }
+        },
         getRawChat() {
             const st = getST();
             return Array.isArray(st?.chat) ? st.chat : [];

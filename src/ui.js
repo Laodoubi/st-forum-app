@@ -111,6 +111,8 @@ export function mountUi(host, engine) {
         const people = Array.isArray(prof.people) ? prof.people : [];
         const ident = engine.getIdentity ? engine.getIdentity() : {};
         const scanned = Boolean(prof.initialized);
+        const acc = engine.getSettings().userAccount || {};
+        const up = (host.chat.getUserPersona && host.chat.getUserPersona()) || { name: '' };
         bodyEl.innerHTML = `<div class="nf-profile">
           <div class="nf-profile-head">
             <div class="nf-profile-info">
@@ -122,6 +124,13 @@ export function mountUi(host, engine) {
           <div class="nf-profile-section">
             <div class="nf-profile-label">人物关系</div>
             ${prof.summary ? `<div class="nf-profile-summary">${escapeHtml(prof.summary)}</div>` : ''}
+            <div class="nf-person nf-person-self">
+              <div class="nf-person-alias">你</div>
+              <div class="nf-person-body">
+                <div class="nf-person-id">玩家${up.name ? '（' + escapeHtml(up.name) + '）' : ''}</div>
+                <div class="nf-person-id">论坛账号：${acc.nickname ? escapeHtml(acc.nickname) + ' ' + escapeHtml(acc.handle || '') : '未设置（点顶栏「账号」）'}</div>
+              </div>
+            </div>
             ${people.length ? people.map(p => `<div class="nf-person">
                 <div class="nf-person-alias">${escapeHtml(p.name || p.alias || '—')}</div>
                 <div class="nf-person-body">

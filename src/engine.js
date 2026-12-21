@@ -150,7 +150,8 @@ function buildScanSystemPrompt() {
         '要求：',
         '- forumName：2-6 个字，匿名论坛的名字，氛围贴合卡面，不得包含角色真名、称号、地名、官职；',
         '- mainPenName：3-8 字，主角色的匿名网名，不得含真名/称号；mainHandle 以 @ 开头；',
-        '- summary：至少 80 字，概括卡里主要人物关系与当前局势（可用真实人名，这份档案是给玩家看的上帝视角资料）；',
+        '- summary：至少 80 字，概括卡里主要人物关系与当前局势（可用真实人名，这份档案是给玩家看的上帝视角资料）；可在 summary 中提及用户（玩家）与角色的关系；',
+        '- 资料中的【用户/玩家设定】是玩家扮演的人物，不要把他/她列入 people（不要输出 name 或 alias 为“你/用户/玩家/主角/{{user}}”或用户真名的条目）；',
         '- people：列出 3-8 个关键人物，必须包含角色卡的主角色（其 isMain 为 true），其他主要角色也可设为 true；每项包含：name（真实姓名/称呼）、alias（匿名化称呼）、identity（身份）、relation（关系）、data（30-120 字关键数据：外貌性格/身份地位/关系要点等）、penName（该角色在论坛的匿名网名，3-8 字，不得含真名/称号，各人网名不能重复）、handle（以 @ 开头的ID）、isMain（是否主要角色）；',
         '- 所有 penName 必须各不相同，也不得等于角色真名或包含真名；',
         '- 必须输出合法 JSON（双引号、无注释、无尾逗号）。',
@@ -412,8 +413,15 @@ export function createForumEngine(host) {
             if (host.chat.getWorldbookText) {
                 try { wb = await host.chat.getWorldbookText(6000); } catch (e) {}
             }
-            const cardText = cleanInputText([details.text || '', wb ? '【世界书设定】\n' + wb : ''].join('\n\n')).slice(0, 9000);
+            let userPersona = { name: '', description: '' };
+            try { if (host.chat.getUserPersona) userPersona = host.chat.getUserPersona() || userPersona; } catch (e) {}
             const userName = host.chat.getUserName ? host.chat.getUserName() : '';
+            const userPersonaText = [userPersona.name ? '名字：' + userPersona.name : '', userPersona.description || ''].filter(Boolean).join('\n');
+            const cardText = cleanInputText([
+                details.text || '',
+                wb ? '【世界书设定】\n' + wb : '',
+                userPersonaText ? '【用户/玩家设定】\n' + userPersonaText : '',
+            ].join('\n\n')).slice(0, 10000);
             const maxTokens = Math.max(2048, Number(api.maxTokens) || 4096);
             const timeoutMs = Math.max(15, Number(api.timeoutSec) || 180) * 1000;
 
@@ -442,6 +450,18 @@ export function createForumEngine(host) {
                 handle: String(pick(x, ['handle', 'id', 'userId']) || '').trim(),
                 isMain: Boolean(x.isMain || x.is_main || x.main),
             })).filter(x => x.name || x.alias || x.penName).slice(0, 8);
+
+            const normStr = (s) => String(s || '').trim().toLowerCase();
+            // 用户本人（玩家）不列入人物关系；需要的话档案页会以论坛账号身份单独展示
+            const userNm = normStr(userName);
+            const userAliasSet = new Set(['你', '用户', '玩家', '主角', 'user', '{{user}}']);
+            people = people.filter(p => {
+                const nm = normStr(p.name);
+                const al = normStr(p.alias);
+                if (userNm && (nm === userNm || al === userNm)) return false;
+                if (userAliasSet.has(nm) || userAliasSet.has(al)) return false;
+                return true;
+            });
 
             if (!summary && !people.length && !forumNameRaw) return { ok: false, reason: 'scan-parse' };
 
@@ -475,7 +495,6 @@ export function createForumEngine(host) {
                 forumName = settings.appName || DEFAULT_APP_NAME;
             }
 
-            const normStr = (s) => String(s || '').trim().toLowerCase();
             let primary = people.find(p => normStr(p.name) === normStr(info.name));
             if (!primary) primary = people.find(p => p.isMain);
             if (!primary && people.length) primary = people[0];
